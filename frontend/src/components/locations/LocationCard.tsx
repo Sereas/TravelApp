@@ -7,6 +7,7 @@ import {
   CalendarPlus,
   Camera,
   Check,
+  ChevronDown,
   Clock,
   Copy,
   ExternalLink,
@@ -788,30 +789,61 @@ export function LocationCard({
               <div className="flex items-center justify-between gap-2">
                 {/* Scheduled status */}
                 <div className="flex min-w-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap">
-                  {inItinerary ? (
-                    <span className="inline-flex items-center gap-1 text-brand">
-                      <CalendarCheck size={12} className="shrink-0" />
-                      <span>Scheduled</span>
-                    </span>
-                  ) : !readOnly && canSchedule ? (
+                  {!readOnly && canSchedule ? (
                     <Popover open={scheduleOpen} onOpenChange={setScheduleOpen}>
                       <PopoverTrigger asChild>
                         <button
                           type="button"
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-primary transition-colors hover:text-primary-strong"
-                          aria-label="Schedule to a day"
+                          className={cn(
+                            "inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide transition-colors",
+                            inItinerary
+                              ? "text-brand hover:text-brand-strong"
+                              : "text-primary hover:text-primary-strong"
+                          )}
+                          aria-label={
+                            inItinerary
+                              ? "View schedule or add to another day"
+                              : "Schedule to a day"
+                          }
                         >
-                          <CalendarPlus size={12} className="shrink-0" />
-                          <span>Schedule</span>
+                          {inItinerary ? (
+                            <CalendarCheck size={12} className="shrink-0" />
+                          ) : (
+                            <CalendarPlus size={12} className="shrink-0" />
+                          )}
+                          <span>{inItinerary ? "Scheduled" : "Schedule"}</span>
+                          <ChevronDown
+                            size={9}
+                            className="shrink-0 opacity-50"
+                          />
                         </button>
                       </PopoverTrigger>
                       <PopoverContent
-                        className="w-48 p-1"
+                        className="w-52 p-1"
                         align="start"
                         sideOffset={4}
                       >
+                        {inItinerary && itineraryDayLabel && (
+                          <>
+                            <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                              Currently in
+                            </p>
+                            <div className="px-2.5 pb-2 text-xs font-medium text-brand">
+                              <div className="flex items-start gap-1.5">
+                                <CalendarCheck
+                                  size={12}
+                                  className="mt-[1px] shrink-0"
+                                />
+                                <span className="leading-relaxed">
+                                  {itineraryDayLabel}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="mx-1.5 border-t border-border/40" />
+                          </>
+                        )}
                         <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                          Schedule to
+                          {inItinerary ? "Add to another day" : "Schedule to"}
                         </p>
                         <div className="flex max-h-52 flex-col overflow-y-auto">
                           {availableDays!.map((day) => (
@@ -834,6 +866,11 @@ export function LocationCard({
                         </div>
                       </PopoverContent>
                     </Popover>
+                  ) : inItinerary ? (
+                    <span className="inline-flex items-center gap-1 text-brand">
+                      <CalendarCheck size={12} className="shrink-0" />
+                      <span>Scheduled</span>
+                    </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-muted-foreground/60">
                       <CalendarCheck size={12} className="shrink-0" />

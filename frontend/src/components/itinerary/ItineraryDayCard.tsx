@@ -139,6 +139,11 @@ export interface ItineraryDayCardProps {
   onInspectLocation: (dayId: string, locationId: string) => void;
   onLocationHover?: (locationId: string | null) => void;
   onLocationCreated?: (location: Location) => void;
+  onSaveLocationNote?: (locationId: string, note: string) => Promise<void>;
+  onToggleLocationBooking?: (
+    locationId: string,
+    newStatus: string
+  ) => Promise<void>;
 }
 
 // Shared no-op fallbacks used when mutation callbacks are omitted (shared
@@ -173,6 +178,8 @@ export function ItineraryDayCard({
   onInspectLocation,
   onLocationHover,
   onLocationCreated,
+  onSaveLocationNote,
+  onToggleLocationBooking,
 }: ItineraryDayCardProps) {
   const readOnly = useReadOnly();
 
@@ -592,6 +599,8 @@ export function ItineraryDayCard({
                 }
                 onRemoveLocation={safeRemoveLocation}
                 onLocationHover={onLocationHover}
+                onSaveNote={onSaveLocationNote}
+                onToggleBooking={onToggleLocationBooking}
                 onDropAtEnd={(e) => {
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "move";

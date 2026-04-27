@@ -112,6 +112,13 @@ export interface ItineraryMutations {
   /** Delete a location via the map pin popup.
    *  Optional for the same reason as handleLocationNoteSave. */
   handleLocationDelete?: (locationId: string) => Promise<void>;
+  /** Toggle booking status for a location (inline from itinerary row).
+   *  Optional: the base hook returns undefined; the owner page merges in a
+   *  concrete implementation before passing to TripView. */
+  handleLocationBookingToggle?: (
+    locationId: string,
+    newStatus: string
+  ) => Promise<void>;
 }
 
 /**

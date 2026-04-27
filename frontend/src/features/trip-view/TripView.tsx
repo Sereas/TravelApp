@@ -330,12 +330,14 @@ export function TripView({
           inItinerary={dayLabels != null}
           itineraryDayLabel={dayLabels?.join(", ") ?? null}
           availableDays={
-            !isReadOnly && dayLabels == null && itineraryMutations
-              ? availableDays
+            !isReadOnly && itineraryMutations
+              ? dayLabels
+                ? availableDays?.filter((d) => !dayLabels.includes(d.label))
+                : availableDays
               : undefined
           }
           onScheduleToDay={
-            !isReadOnly && dayLabels == null && itineraryMutations
+            !isReadOnly && itineraryMutations
               ? (dayId) =>
                   itineraryMutations.handleScheduleLocationToDay(loc.id, dayId)
               : undefined

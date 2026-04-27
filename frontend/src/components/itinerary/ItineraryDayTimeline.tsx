@@ -53,6 +53,8 @@ interface ItineraryDayTimelineProps {
   ) => void;
   onDropAtEnd: (e: React.DragEvent) => void;
   onLocationHover?: (locationId: string | null) => void;
+  onSaveNote?: (locationId: string, note: string) => Promise<void>;
+  onToggleBooking?: (locationId: string, newStatus: string) => Promise<void>;
 }
 
 const TIME_SECTIONS = [
@@ -111,6 +113,8 @@ export function ItineraryDayTimeline({
   onRemoveLocation,
   onDropAtEnd,
   onLocationHover,
+  onSaveNote,
+  onToggleBooking,
 }: ItineraryDayTimelineProps) {
   if (sorted.length === 0) {
     return (
@@ -223,6 +227,8 @@ export function ItineraryDayTimeline({
                     onToggleTimePicker={onToggleTimePicker}
                     onRemoveLocation={onRemoveLocation}
                     onLocationHover={onLocationHover}
+                    onSaveNote={onSaveNote}
+                    onToggleBooking={onToggleBooking}
                   />
                 );
               })}

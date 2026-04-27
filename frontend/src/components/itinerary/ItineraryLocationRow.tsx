@@ -1,6 +1,12 @@
 "use client";
 
-import { useState, type MutableRefObject } from "react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useCallback,
+  type MutableRefObject,
+} from "react";
 import type { ItineraryOptionLocation } from "@/lib/api";
 import { ImageLightbox } from "@/components/ui/image-lightbox";
 import { CategoryIcon } from "@/components/locations/CategoryIcon";
@@ -12,6 +18,7 @@ import {
 } from "@/lib/location-constants";
 import { cn } from "@/lib/utils";
 import { useReadOnly } from "@/lib/read-only-context";
+import { AnimatePresence, motion } from "motion/react";
 import {
   Sunrise,
   Sun,
@@ -28,6 +35,9 @@ import {
   Footprints,
   MapPin,
   TrainFront,
+  Pencil,
+  Check,
+  CircleAlert,
 } from "lucide-react";
 
 const TIME_META: Record<
@@ -128,6 +138,191 @@ function formatSegmentMetrics(
   return `${dur} / ${dist}`;
 }
 
+/* ------------------------------------------------------------------ */
+/*  Booking badge — three-state cycle with optimistic update          */
+/* ------------------------------------------------------------------ */
+
+const BOOKING_CYCLE: Record<string, string> = {
+  no: "yes",
+  yes: "yes_done",
+  yes_done: "no",
+};
+
+function BookingBadge({
+  status,
+  saving,
+  error,
+  canEdit,
+  onToggle,
+}: {
+  status: string; // "no" | "yes" | "yes_done"
+  saving: boolean;
+  error: boolean;
+  canEdit: boolean;
+  onToggle: () => void;
+}) {
+  const isNo = status === "no";
+  const isDone = status === "yes_done";
+
+  // "no" state: show a subtle add-booking affordance on hover (edit mode only)
+  if (isNo) {
+    if (!canEdit) return null;
+    return (
+      <button
+        type="button"
+        className="shrink-0 inline-flex items-center gap-1 rounded-full border border-transparent px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground/40 opacity-0 transition-opacity group-hover:opacity-100 hover:text-muted-foreground hover:border-border/60 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        aria-label="Mark as needs booking"
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggle();
+        }}
+      >
+        <Ticket size={9} />
+        Booking
+      </button>
+    );
+  }
+
+  // "yes" or "yes_done": show the colored badge, clickable in edit mode
+  const badge = (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-bold transition-colors duration-150",
+        isDone
+          ? "border-booking-done-border bg-booking-done-bg text-booking-done-text"
+          : "border-booking-pending-border bg-booking-pending-bg text-booking-pending-text",
+        error && "border-destructive/40 bg-destructive/10 text-destructive",
+        canEdit && "cursor-pointer hover:opacity-80"
+      )}
+    >
+      {saving ? (
+        <LoadingSpinner size="sm" className="h-[9px] w-[9px]" />
+      ) : error ? (
+        <CircleAlert size={9} />
+      ) : isDone ? (
+        <Check size={9} />
+      ) : (
+        <Ticket size={9} />
+      )}
+      {isDone ? "Booked" : "Book"}
+    </span>
+  );
+
+  if (!canEdit) return badge;
+
+  return (
+    <motion.button
+      type="button"
+      className="shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-full"
+      aria-label={isDone ? "Mark as not booked" : "Mark as booked"}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+      whileTap={{ scale: 0.95 }}
+    >
+      {badge}
+    </motion.button>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Inline note editor                                                 */
+/* ------------------------------------------------------------------ */
+
+function InlineNoteEditor({
+  note,
+  saving,
+  error,
+  onSave,
+  onCancel,
+}: {
+  note: string;
+  saving: boolean;
+  error: string | null;
+  onSave: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState(note);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (ta) {
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    }
+  }, []);
+
+  // Auto-resize textarea to fit content
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (ta) {
+      ta.style.height = "auto";
+      ta.style.height = `${ta.scrollHeight}px`;
+    }
+  }, [draft]);
+
+  const handleSave = useCallback(() => {
+    if (saving) return;
+    const trimmed = draft.trim();
+    // Only save if the value actually changed
+    if (trimmed === note.trim()) {
+      onCancel();
+      return;
+    }
+    onSave(trimmed);
+  }, [saving, draft, note, onSave, onCancel]);
+
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCancel();
+      }
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        handleSave();
+      }
+    },
+    [onCancel, handleSave]
+  );
+
+  return (
+    <div className="space-y-1">
+      <textarea
+        ref={textareaRef}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={handleSave}
+        onKeyDown={handleKeyDown}
+        disabled={saving}
+        className={cn(
+          "w-full resize-none rounded-md border bg-background px-2.5 py-2 text-sm leading-relaxed text-foreground outline-none transition-colors duration-150",
+          "focus:border-brand/40 focus:ring-1 focus:ring-brand/20",
+          saving && "opacity-60",
+          error ? "border-destructive/40" : "border-border/60"
+        )}
+        rows={1}
+        placeholder="Add a note..."
+      />
+      {error && (
+        <p className="flex items-center gap-1 text-[11px] text-destructive">
+          <CircleAlert size={10} className="shrink-0" />
+          {error}
+        </p>
+      )}
+      <p className="text-[10px] text-muted-foreground/50">
+        {saving ? "Saving..." : "Esc to cancel \u00b7 \u2318Enter to save"}
+      </p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Main component                                                     */
+/* ------------------------------------------------------------------ */
+
 interface RouteInfo {
   route: {
     route_id: string;
@@ -178,6 +373,10 @@ interface ItineraryLocationRowProps {
   ) => void;
   /** Called with location_id on mouseenter, null on mouseleave. */
   onLocationHover?: (locationId: string | null) => void;
+  /** Save an updated note for this location. Absence = read-only. */
+  onSaveNote?: (locationId: string, note: string) => Promise<void>;
+  /** Toggle booking status for this location. Absence = read-only. */
+  onToggleBooking?: (locationId: string, newStatus: string) => Promise<void>;
 }
 
 export function ItineraryLocationRow({
@@ -207,14 +406,44 @@ export function ItineraryLocationRow({
   onInspectLocation,
   onRemoveLocation,
   onLocationHover,
+  onSaveNote,
+  onToggleBooking,
 }: ItineraryLocationRowProps) {
   const readOnly = useReadOnly();
   const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  // --- Note editing state ---
+  const [editingNote, setEditingNote] = useState(false);
+  const [noteSaving, setNoteSaving] = useState(false);
+  const [noteError, setNoteError] = useState<string | null>(null);
+
+  // --- Booking toggle state ---
+  const [bookingSaving, setBookingSaving] = useState(false);
+  const [bookingError, setBookingError] = useState(false);
+  const bookingErrorTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  // Close note editor when card collapses
+  useEffect(() => {
+    if (!expanded) {
+      setEditingNote(false);
+      setNoteError(null);
+    }
+  }, [expanded]);
+
+  // Clear booking error flash after 1.5s
+  useEffect(() => {
+    return () => {
+      if (bookingErrorTimer.current) clearTimeout(bookingErrorTimer.current);
+    };
+  }, []);
+
+  const canEditNote = !readOnly && !!onSaveNote;
+  const canEditBooking = !readOnly && !!onToggleBooking;
+
   const tk = optionLocation.time_period || "morning";
   const tm = TIME_META[tk] ?? TIME_META.morning;
   const TIcon = tm.icon;
   const booking = optionLocation.location.requires_booking ?? "no";
-  const showBooking = booking === "yes" || booking === "yes_done";
   const imageUrl =
     optionLocation.location.user_image_url || optionLocation.location.image_url;
   const catKey: CategoryKey =
@@ -223,6 +452,56 @@ export function ItineraryLocationRow({
       ? (optionLocation.location.category as CategoryKey)
       : "Other";
   const catColor = CATEGORY_META[catKey].hexText;
+
+  // --- Handlers ---
+
+  const handleNoteSave = useCallback(
+    async (text: string) => {
+      if (!onSaveNote) return;
+      setNoteSaving(true);
+      setNoteError(null);
+      try {
+        await onSaveNote(optionLocation.location_id, text);
+        setEditingNote(false);
+      } catch (err) {
+        setNoteError(
+          err instanceof Error ? err.message : "Failed to save note"
+        );
+      } finally {
+        setNoteSaving(false);
+      }
+    },
+    [onSaveNote, optionLocation.location_id]
+  );
+
+  const handleBookingToggle = useCallback(async () => {
+    if (!onToggleBooking) return;
+    const nextStatus = BOOKING_CYCLE[booking] ?? "no";
+    setBookingSaving(true);
+    setBookingError(false);
+    try {
+      await onToggleBooking(optionLocation.location_id, nextStatus);
+    } catch {
+      setBookingError(true);
+      // Clear any previous timer before setting a new one
+      if (bookingErrorTimer.current) clearTimeout(bookingErrorTimer.current);
+      bookingErrorTimer.current = setTimeout(
+        () => setBookingError(false),
+        1500
+      );
+    } finally {
+      setBookingSaving(false);
+    }
+  }, [onToggleBooking, booking, optionLocation.location_id]);
+
+  // Determine if the expanded section should show at all.
+  // In edit mode, always show it when expanded (so the user can add a note).
+  const hasExpandedContent =
+    optionLocation.location.address ||
+    optionLocation.location.working_hours ||
+    optionLocation.location.note ||
+    canEditNote;
+
   return (
     <div
       className={cn(
@@ -424,19 +703,13 @@ export function ItineraryLocationRow({
             </div>
           </button>
 
-          {showBooking && (
-            <span
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-bold",
-                booking === "yes_done"
-                  ? "border-booking-done-border bg-booking-done-bg text-booking-done-text"
-                  : "border-booking-pending-border bg-booking-pending-bg text-booking-pending-text"
-              )}
-            >
-              <Ticket size={9} />
-              {booking === "yes_done" ? "Booked" : "Book"}
-            </span>
-          )}
+          <BookingBadge
+            status={booking}
+            saving={bookingSaving}
+            error={bookingError}
+            canEdit={canEditBooking}
+            onToggle={handleBookingToggle}
+          />
 
           {optionLocation.location.google_link ? (
             <a
@@ -494,55 +767,122 @@ export function ItineraryLocationRow({
           )}
         </div>
 
-        {expanded &&
-          (optionLocation.location.address ||
-            optionLocation.location.working_hours ||
-            optionLocation.location.note) && (
-            <div className="mb-1 ml-1 mr-4 space-y-2.5 rounded-b-xl border border-border/40 bg-card px-4 py-3 shadow-sm">
-              {/* Note — primary content, shown first and prominently */}
-              {optionLocation.location.note && (
-                <p className="text-sm leading-relaxed text-foreground">
-                  {optionLocation.location.note}
-                </p>
-              )}
-
-              {/* Address + Hours — secondary metadata, muted and compact */}
-              {(optionLocation.location.address ||
-                optionLocation.location.working_hours) && (
-                <div
-                  className={cn(
-                    "space-y-1.5 text-xs text-muted-foreground",
-                    optionLocation.location.note &&
-                      "border-t border-border/30 pt-2.5"
-                  )}
-                >
-                  {optionLocation.location.address && (
-                    <div className="flex items-start gap-1.5">
-                      <MapPin
+        {/* Expanded details panel */}
+        <AnimatePresence initial={false}>
+          {expanded && hasExpandedContent && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="overflow-hidden"
+            >
+              <div className="mb-1 ml-1 mr-4 space-y-2.5 rounded-b-xl border border-border/40 bg-card px-4 py-3 shadow-sm">
+                {/* Note — primary content, shown first and prominently */}
+                {editingNote && canEditNote ? (
+                  <InlineNoteEditor
+                    note={optionLocation.location.note ?? ""}
+                    saving={noteSaving}
+                    error={noteError}
+                    onSave={handleNoteSave}
+                    onCancel={() => {
+                      setEditingNote(false);
+                      setNoteError(null);
+                    }}
+                  />
+                ) : optionLocation.location.note ? (
+                  <div
+                    className={cn(
+                      "group/note relative",
+                      canEditNote && "cursor-pointer"
+                    )}
+                    onClick={
+                      canEditNote
+                        ? (e) => {
+                            e.stopPropagation();
+                            setEditingNote(true);
+                          }
+                        : undefined
+                    }
+                    role={canEditNote ? "button" : undefined}
+                    tabIndex={canEditNote ? 0 : undefined}
+                    onKeyDown={
+                      canEditNote
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setEditingNote(true);
+                            }
+                          }
+                        : undefined
+                    }
+                    aria-label={canEditNote ? "Click to edit note" : undefined}
+                  >
+                    <p className="text-sm leading-relaxed text-foreground pr-6">
+                      {optionLocation.location.note}
+                    </p>
+                    {canEditNote && (
+                      <Pencil
                         size={11}
-                        className="mt-0.5 shrink-0 opacity-40"
+                        className="absolute right-0 top-0.5 text-muted-foreground/30 opacity-0 transition-opacity group-hover/note:opacity-100"
                       />
-                      <span>{optionLocation.location.address}</span>
-                    </div>
-                  )}
-                  {optionLocation.location.working_hours && (
-                    <div className="flex items-start gap-1.5">
-                      <Clock size={11} className="mt-0.5 shrink-0 opacity-40" />
-                      <span className="whitespace-pre-wrap">
-                        {formatHoursLines(
-                          optionLocation.location.working_hours
-                        ).map((line, index) => (
-                          <span key={index} className="block">
-                            {line}
-                          </span>
-                        ))}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+                    )}
+                  </div>
+                ) : canEditNote ? (
+                  <button
+                    type="button"
+                    className="text-sm text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingNote(true);
+                    }}
+                  >
+                    Add a note...
+                  </button>
+                ) : null}
+
+                {/* Address + Hours — secondary metadata, muted and compact */}
+                {(optionLocation.location.address ||
+                  optionLocation.location.working_hours) && (
+                  <div
+                    className={cn(
+                      "space-y-1.5 text-xs text-muted-foreground",
+                      (optionLocation.location.note || canEditNote) &&
+                        "border-t border-border/30 pt-2.5"
+                    )}
+                  >
+                    {optionLocation.location.address && (
+                      <div className="flex items-start gap-1.5">
+                        <MapPin
+                          size={11}
+                          className="mt-0.5 shrink-0 opacity-40"
+                        />
+                        <span>{optionLocation.location.address}</span>
+                      </div>
+                    )}
+                    {optionLocation.location.working_hours && (
+                      <div className="flex items-start gap-1.5">
+                        <Clock
+                          size={11}
+                          className="mt-0.5 shrink-0 opacity-40"
+                        />
+                        <span className="whitespace-pre-wrap">
+                          {formatHoursLines(
+                            optionLocation.location.working_hours
+                          ).map((line, index) => (
+                            <span key={index} className="block">
+                              {line}
+                            </span>
+                          ))}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </motion.div>
           )}
+        </AnimatePresence>
 
         {routeInfos.map((info) => {
           const isLastLeg =

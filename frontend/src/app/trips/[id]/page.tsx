@@ -422,6 +422,34 @@ export default function TripDetailPage() {
     });
   }
 
+  // Booking toggle path used by the itinerary row inline badge.
+  // Optimistic: patch tree first so the badge reflects the new state
+  // immediately, then persist + reconcile with server response.
+  async function handleBookingToggle(locationId: string, newStatus: string) {
+    const prev = locations.find((l) => l.id === locationId);
+    const previousStatus = prev?.requires_booking ?? "no";
+    // Optimistic update — badge switches instantly
+    syncLocationSummary(locationId, () => ({ requires_booking: newStatus }));
+    try {
+      const updated = await api.locations.update(tripId, locationId, {
+        requires_booking: newStatus,
+      });
+      setLocations((locs) =>
+        locs.map((loc) => (loc.id === locationId ? updated : loc))
+      );
+      // Reconcile with server (handles server-side normalization)
+      syncLocationSummary(locationId, () => ({
+        requires_booking: updated.requires_booking,
+      }));
+    } catch {
+      // Rollback optimistic patch
+      syncLocationSummary(locationId, () => ({
+        requires_booking: previousStatus,
+      }));
+      throw new Error("Failed to update booking status");
+    }
+  }
+
   const editingLocation = editingLocationId
     ? (locations.find((l) => l.id === editingLocationId) ?? null)
     : null;
@@ -439,6 +467,7 @@ export default function TripDetailPage() {
     ...itineraryState,
     handleLocationNoteSave: handleMapNoteSave,
     handleLocationDelete: handleMapDelete,
+    handleLocationBookingToggle: handleBookingToggle,
   };
 
   return (

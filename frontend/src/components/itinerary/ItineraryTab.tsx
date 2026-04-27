@@ -681,6 +681,12 @@ export function ItineraryTab({
                         }}
                         onLocationHover={setHoveredLocationId}
                         onLocationCreated={onLocationCreated}
+                        onSaveLocationNote={
+                          itineraryMutations?.handleLocationNoteSave
+                        }
+                        onToggleLocationBooking={
+                          itineraryMutations?.handleLocationBookingToggle
+                        }
                       />
                     </div>
                   );

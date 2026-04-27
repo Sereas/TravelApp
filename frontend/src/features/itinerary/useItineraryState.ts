@@ -841,5 +841,6 @@ export function useItineraryState({
     // object before passing to TripView → ItineraryTab → SidebarMap.
     handleLocationNoteSave: undefined,
     handleLocationDelete: undefined,
+    handleLocationBookingToggle: undefined,
   };
 }

@@ -140,6 +140,37 @@ export function ItineraryDayMap({
     [locations]
   );
 
+  // Bounds key: changes only when location positions change (not metadata like
+  // booking status or notes). Used by the route-selection effect so a metadata-
+  // only update from syncLocationSummary doesn't re-fit the map.
+  const locationsBoundsKey = useMemo(
+    () =>
+      locations.map((l) => `${l.id}:${l.latitude}:${l.longitude}`).join("|"),
+    [locations]
+  );
+
+  // Keep a ref to the latest locations so the route-selection effect can read
+  // current coordinates without depending on the locations array reference.
+  const locationsRef = useRef(locations);
+  locationsRef.current = locations;
+
+  // Structural key for routes: changes only when route IDs or polylines change.
+  // Metadata-only itinerary updates (booking, notes) produce a new `routes`
+  // array reference with identical content — this key keeps the heavy
+  // map-building effect stable so the map is not destroyed and rebuilt.
+  const routesStructKey = useMemo(
+    () =>
+      (routes ?? [])
+        .map((r) => `${r.routeId}:${r.color}:${r.encodedPolylines.join(",")}`)
+        .join("|"),
+    [routes]
+  );
+
+  // Keep a ref to the latest routes so the map-building effect can read them
+  // without depending on the routes array reference.
+  const routesRef = useRef(routes);
+  routesRef.current = routes;
+
   useEffect(() => {
     if (!containerRef.current) return;
     if (!locations.length) return;
@@ -481,9 +512,11 @@ export function ItineraryDayMap({
     }[] = [];
 
     map.once("load", () => {
-      // Add route polylines
-      if (routes && routes.length > 0) {
-        routes.forEach((route, routeIdx) => {
+      // Add route polylines (read via ref so the effect doesn't depend on
+      // the routes array reference — only on routesStructKey).
+      const currentRoutes = routesRef.current;
+      if (currentRoutes && currentRoutes.length > 0) {
+        currentRoutes.forEach((route, routeIdx) => {
           const allCoords: [number, number][] = [];
           for (const encoded of route.encodedPolylines) {
             const decoded = decodePolyline(encoded);
@@ -720,11 +753,13 @@ export function ItineraryDayMap({
       markerStateRef.current = null;
       renderAllMarkersRef.current = null;
     };
-    // Dep list intentionally uses `locationsStructKey` (not `locations`) so
-    // content-only updates do NOT rebuild the map. Structural changes
-    // (add/remove/reorder of ids) flip the key and rebuild correctly.
+    // Dep list intentionally uses `locationsStructKey` and `routesStructKey`
+    // (not `locations` / `routes`) so content-only updates (booking, note)
+    // do NOT destroy and rebuild the map. Structural changes (add/remove/
+    // reorder of ids, new polylines) flip the keys and rebuild correctly.
     // The content-refresh effect below patches open popups in place.
-  }, [locationsStructKey, routes, compact, disablePopups]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locationsStructKey, routesStructKey, compact, disablePopups]);
 
   // Content-refresh effect: when `locations` identity changes but the
   // structural key is stable (same ids in same order), patch the existing
@@ -858,7 +893,7 @@ export function ItineraryDayMap({
     } else if (selectedRouteId == null) {
       // Deselected — fit back to all locations + routes
       const allBounds = new maplibregl.LngLatBounds();
-      for (const loc of locations) {
+      for (const loc of locationsRef.current) {
         allBounds.extend([loc.longitude, loc.latitude]);
       }
       for (const { coords } of sources) {
@@ -872,7 +907,11 @@ export function ItineraryDayMap({
         });
       }
     }
-  }, [selectedRouteId, locations, compact]);
+    // Dep list uses `locationsBoundsKey` (not `locations`) so metadata-only
+    // updates (booking status, notes) do NOT trigger a re-fit. Only actual
+    // position changes or route selection changes cause the map to move.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedRouteId, locationsBoundsKey, compact]);
 
   // Fly to a specific location and highlight its marker (no popup)
   useEffect(() => {
