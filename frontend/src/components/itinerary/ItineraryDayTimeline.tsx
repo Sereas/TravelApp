@@ -55,6 +55,12 @@ interface ItineraryDayTimelineProps {
   onLocationHover?: (locationId: string | null) => void;
   onSaveNote?: (locationId: string, note: string) => Promise<void>;
   onToggleBooking?: (locationId: string, newStatus: string) => Promise<void>;
+  onSaveBookingDetails?: (
+    locationId: string,
+    data: import("./BookingDetailsSection").BookingUpsertPayload
+  ) => Promise<void>;
+  tripMembers?: import("@/lib/api/types").TripMember[];
+  tripId?: string;
 }
 
 const TIME_SECTIONS = [
@@ -115,6 +121,9 @@ export function ItineraryDayTimeline({
   onLocationHover,
   onSaveNote,
   onToggleBooking,
+  onSaveBookingDetails,
+  tripMembers,
+  tripId,
 }: ItineraryDayTimelineProps) {
   if (sorted.length === 0) {
     return (
@@ -229,6 +238,9 @@ export function ItineraryDayTimeline({
                     onLocationHover={onLocationHover}
                     onSaveNote={onSaveNote}
                     onToggleBooking={onToggleBooking}
+                    onSaveBookingDetails={onSaveBookingDetails}
+                    tripMembers={tripMembers}
+                    tripId={tripId}
                   />
                 );
               })}

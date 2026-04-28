@@ -4,6 +4,7 @@ import * as _google from "./google";
 import * as _itinerary from "./itinerary";
 import * as _sharing from "./sharing";
 import * as _members from "./members";
+import * as _bookings from "./bookings";
 
 /**
  * Typed API client.
@@ -72,6 +73,11 @@ export const api = {
     removeMember: _members.removeMember,
     getInvitePreview: _members.getInvitePreview,
     acceptInvitation: _members.acceptInvitation,
+  },
+  bookings: {
+    get: _bookings.getBooking,
+    upsert: _bookings.upsertBooking,
+    delete: _bookings.deleteBooking,
   },
 };
 

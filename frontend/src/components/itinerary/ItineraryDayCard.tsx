@@ -144,6 +144,11 @@ export interface ItineraryDayCardProps {
     locationId: string,
     newStatus: string
   ) => Promise<void>;
+  onSaveBookingDetails?: (
+    locationId: string,
+    data: import("./BookingDetailsSection").BookingUpsertPayload
+  ) => Promise<void>;
+  tripMembers?: import("@/lib/api/types").TripMember[];
 }
 
 // Shared no-op fallbacks used when mutation callbacks are omitted (shared
@@ -180,6 +185,8 @@ export function ItineraryDayCard({
   onLocationCreated,
   onSaveLocationNote,
   onToggleLocationBooking,
+  onSaveBookingDetails,
+  tripMembers,
 }: ItineraryDayCardProps) {
   const readOnly = useReadOnly();
 
@@ -601,6 +608,9 @@ export function ItineraryDayCard({
                 onLocationHover={onLocationHover}
                 onSaveNote={onSaveLocationNote}
                 onToggleBooking={onToggleLocationBooking}
+                onSaveBookingDetails={onSaveBookingDetails}
+                tripMembers={tripMembers}
+                tripId={tripId}
                 onDropAtEnd={(e) => {
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "move";

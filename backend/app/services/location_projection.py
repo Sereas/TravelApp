@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from backend.app.models.schemas import LocationSummary
+from backend.app.models.schemas import BookingSummary, LocationSummary
 
 # ---------------------------------------------------------------------------
 # Single canonical column list for LocationSummary projections
@@ -126,6 +126,18 @@ def build_location_summary(row: dict | None, location_id: str) -> LocationSummar
     """
     if not row:
         return LocationSummary(id=location_id, name="")
+
+    booking = None
+    if row.get("booking_id") or row.get("booking_status"):
+        booking = BookingSummary(
+            id=str(row["booking_id"]) if row.get("booking_id") else None,
+            status=row.get("booking_status"),
+            booking_time=row.get("booking_time"),
+            party_size=row.get("booking_party_size"),
+            confirmation_code=row.get("booking_confirmation_code"),
+            booked_by_name=row.get("booking_booked_by_name"),
+        )
+
     return LocationSummary(
         id=location_id,
         name=row.get("name", ""),
@@ -143,4 +155,5 @@ def build_location_summary(row: dict | None, location_id: str) -> LocationSummar
         attribution_uri=row.get("attribution_uri"),
         latitude=row.get("latitude"),
         longitude=row.get("longitude"),
+        booking=booking,
     )

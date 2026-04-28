@@ -119,6 +119,12 @@ export interface ItineraryMutations {
     locationId: string,
     newStatus: string
   ) => Promise<void>;
+  /** Save booking details for a location (inline from itinerary row).
+   *  Optional: implemented at page level where api.bookings is available. */
+  handleSaveBookingDetails?: (
+    locationId: string,
+    data: import("@/components/itinerary/BookingDetailsSection").BookingUpsertPayload
+  ) => Promise<void>;
 }
 
 /**

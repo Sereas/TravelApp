@@ -20,6 +20,10 @@ import { cn } from "@/lib/utils";
 import { useReadOnly } from "@/lib/read-only-context";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  BookingDetailsSection,
+  type BookingData,
+} from "./BookingDetailsSection";
+import {
   Sunrise,
   Sun,
   Sunset,
@@ -377,6 +381,15 @@ interface ItineraryLocationRowProps {
   onSaveNote?: (locationId: string, note: string) => Promise<void>;
   /** Toggle booking status for this location. Absence = read-only. */
   onToggleBooking?: (locationId: string, newStatus: string) => Promise<void>;
+  /** Save booking details for this location. Absence = read-only. */
+  onSaveBookingDetails?: (
+    locationId: string,
+    data: import("./BookingDetailsSection").BookingUpsertPayload
+  ) => Promise<void>;
+  /** Trip members for the party member picker. */
+  tripMembers?: import("@/lib/api/types").TripMember[];
+  /** Trip ID for fetching full booking details. */
+  tripId?: string;
 }
 
 export function ItineraryLocationRow({
@@ -408,6 +421,9 @@ export function ItineraryLocationRow({
   onLocationHover,
   onSaveNote,
   onToggleBooking,
+  onSaveBookingDetails,
+  tripMembers,
+  tripId,
 }: ItineraryLocationRowProps) {
   const readOnly = useReadOnly();
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -439,6 +455,36 @@ export function ItineraryLocationRow({
 
   const canEditNote = !readOnly && !!onSaveNote;
   const canEditBooking = !readOnly && !!onToggleBooking;
+  const canEditBookingDetails = !readOnly && !!onSaveBookingDetails;
+
+  // Derive BookingData from the summary embedded in the itinerary tree
+  const bookingData: BookingData | null = optionLocation.location.booking?.id
+    ? {
+        id: optionLocation.location.booking.id,
+        status:
+          (optionLocation.location.booking.status as BookingData["status"]) ??
+          "pending",
+        booking_time: optionLocation.location.booking.booking_time ?? null,
+        party_size: optionLocation.location.booking.party_size ?? null,
+        party_members: [],
+        booked_by_member_id: null,
+        booked_by_name: optionLocation.location.booking.booked_by_name ?? null,
+        confirmation_code:
+          optionLocation.location.booking.confirmation_code ?? null,
+        booking_url: null,
+        notes: null,
+        price_amount: null,
+        price_currency: null,
+      }
+    : null;
+
+  const handleSaveBookingDetails = useCallback(
+    async (data: import("./BookingDetailsSection").BookingUpsertPayload) => {
+      if (!onSaveBookingDetails) return;
+      await onSaveBookingDetails(optionLocation.location_id, data);
+    },
+    [onSaveBookingDetails, optionLocation.location_id]
+  );
 
   const tk = optionLocation.time_period || "morning";
   const tm = TIME_META[tk] ?? TIME_META.morning;
@@ -496,11 +542,14 @@ export function ItineraryLocationRow({
 
   // Determine if the expanded section should show at all.
   // In edit mode, always show it when expanded (so the user can add a note).
+  const showBookingSection =
+    booking !== "no" || bookingData || canEditBookingDetails;
   const hasExpandedContent =
     optionLocation.location.address ||
     optionLocation.location.working_hours ||
     optionLocation.location.note ||
-    canEditNote;
+    canEditNote ||
+    showBookingSection;
 
   return (
     <div
@@ -840,6 +889,23 @@ export function ItineraryLocationRow({
                     Add a note...
                   </button>
                 ) : null}
+
+                {/* Booking details — between note and address */}
+                {showBookingSection && (
+                  <BookingDetailsSection
+                    booking={bookingData}
+                    locationId={optionLocation.location_id}
+                    tripId={tripId}
+                    canEdit={canEditBookingDetails}
+                    tripMembers={tripMembers}
+                    onSave={
+                      canEditBookingDetails
+                        ? handleSaveBookingDetails
+                        : undefined
+                    }
+                    compact
+                  />
+                )}
 
                 {/* Address + Hours — secondary metadata, muted and compact */}
                 {(optionLocation.location.address ||

@@ -87,6 +87,16 @@ export interface ImageCropData {
 }
 
 /** Minimal location info embedded in itinerary tree. */
+/** Minimal booking info embedded in the itinerary tree (from LEFT JOIN). */
+export interface BookingSummary {
+  id: string | null;
+  status: string | null; // "pending" | "confirmed" | "cancelled"
+  booking_time: string | null;
+  party_size: number | null;
+  confirmation_code: string | null;
+  booked_by_name: string | null;
+}
+
 export interface LocationSummary {
   id: string;
   name: string;
@@ -105,6 +115,7 @@ export interface LocationSummary {
   user_image_crop: ImageCropData | null;
   attribution_name: string | null;
   attribution_uri: string | null;
+  booking?: BookingSummary | null;
 }
 
 export interface ItineraryOptionLocation {
@@ -264,6 +275,9 @@ export interface SharedLocationSummary {
   user_image_crop: ImageCropData | null;
   attribution_name: string | null;
   attribution_uri: string | null;
+  booking_status: string | null;
+  booking_time: string | null;
+  booking_confirmation_code: string | null;
 }
 
 export interface SharedTripData {
@@ -300,3 +314,49 @@ export interface LocationWriteBody {
 export type UpdateLocationBody = Partial<LocationWriteBody> & {
   name?: string;
 };
+
+// ---------------------------------------------------------------------------
+// Location bookings
+// ---------------------------------------------------------------------------
+
+export interface PartyMember {
+  member_id: string | null; // trip_members.id or null for guests
+  name: string;
+}
+
+/** Full booking details (returned by GET/PUT booking endpoint). */
+export interface BookingResponse {
+  id: string;
+  location_id: string;
+  trip_id: string;
+  status: string; // "pending" | "confirmed" | "cancelled"
+  booking_time: string | null;
+  party_size: number | null;
+  party_members: PartyMember[] | null;
+  booked_by_member_id: string | null;
+  booked_by_name: string | null;
+  confirmation_code: string | null;
+  booking_url: string | null;
+  notes: string | null;
+  price_amount: number | null;
+  price_currency: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+/** Body for PUT upsert booking. All fields optional on update.
+ *  To explicitly clear a field to NULL, include its name in `clear_fields`. */
+export interface UpsertBookingBody {
+  status?: string;
+  booking_time?: string;
+  party_size?: number;
+  party_members?: PartyMember[];
+  booked_by_member_id?: string;
+  booked_by_name?: string;
+  confirmation_code?: string;
+  booking_url?: string;
+  notes?: string;
+  price_amount?: number;
+  price_currency?: string;
+  clear_fields?: string[];
+}

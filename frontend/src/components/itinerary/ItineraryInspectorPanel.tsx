@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import type { ItineraryDay, ItineraryOption } from "@/lib/api";
 import {
   Car,
@@ -9,6 +10,10 @@ import {
   MapPin,
   Route,
 } from "lucide-react";
+import {
+  BookingsDaySummary,
+  type BookingSummaryEntry,
+} from "./BookingsDaySummary";
 
 interface ItineraryInspectorPanelProps {
   day: ItineraryDay | null;
@@ -68,6 +73,26 @@ export function ItineraryInspectorPanel({
   const hasWalk = walkDuration > 0 || walkDistance > 0;
   const hasTransfer = transferDuration > 0 || transferDistance > 0;
 
+  // Build booking entries from the current option's locations
+  const bookingEntries: BookingSummaryEntry[] = useMemo(() => {
+    if (!currentOption) return [];
+    return currentOption.locations
+      .filter(
+        (ol) =>
+          ol.location.requires_booking === "yes" ||
+          ol.location.requires_booking === "yes_done" ||
+          ol.location.booking?.status
+      )
+      .map((ol) => ({
+        locationName: ol.location.name,
+        status: ol.location.booking?.status ?? "pending",
+        booking_time: ol.location.booking?.booking_time ?? null,
+        confirmation_code: ol.location.booking?.confirmation_code ?? null,
+        price_amount: null,
+        price_currency: null,
+      }));
+  }, [currentOption]);
+
   return (
     <aside className="overflow-hidden rounded-2xl border border-border bg-card p-4">
       <div className="mb-3 flex items-center gap-2">
@@ -121,6 +146,9 @@ export function ItineraryInspectorPanel({
                 </div>
               )}
             </div>
+          )}
+          {bookingEntries.length > 0 && (
+            <BookingsDaySummary bookings={bookingEntries} />
           )}
         </div>
       ) : (

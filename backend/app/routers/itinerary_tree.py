@@ -165,6 +165,13 @@ def _rpc_rows_to_tree_data(
                     "attribution_uri": r.get("loc_attribution_uri"),
                     "latitude": r.get("loc_latitude"),
                     "longitude": r.get("loc_longitude"),
+                    # booking (from LEFT JOIN in RPC)
+                    "booking_id": r.get("booking_id"),
+                    "booking_status": r.get("booking_status"),
+                    "booking_time": r.get("booking_time"),
+                    "booking_party_size": r.get("booking_party_size"),
+                    "booking_confirmation_code": r.get("booking_confirmation_code"),
+                    "booking_booked_by_name": r.get("booking_booked_by_name"),
                 }
 
     # Preserve day order (sort_order) and option order (option_index)

@@ -842,5 +842,6 @@ export function useItineraryState({
     handleLocationNoteSave: undefined,
     handleLocationDelete: undefined,
     handleLocationBookingToggle: undefined,
+    handleSaveBookingDetails: undefined,
   };
 }

@@ -383,6 +383,8 @@ interface ItineraryTabProps {
   /** Called when a new location is created via the "Find new" tab so the
    *  parent page can update its locations state. */
   onLocationCreated?: (location: Location) => void;
+  /** Trip members for the booking party member picker. */
+  tripMembers?: import("@/lib/api/types").TripMember[];
 }
 
 export function ItineraryTab({
@@ -392,6 +394,7 @@ export function ItineraryTab({
   itineraryState,
   itineraryMutations,
   onLocationCreated,
+  tripMembers,
 }: ItineraryTabProps) {
   const {
     itinerary,
@@ -687,6 +690,10 @@ export function ItineraryTab({
                         onToggleLocationBooking={
                           itineraryMutations?.handleLocationBookingToggle
                         }
+                        onSaveBookingDetails={
+                          itineraryMutations?.handleSaveBookingDetails
+                        }
+                        tripMembers={tripMembers}
                       />
                     </div>
                   );

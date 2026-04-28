@@ -17,7 +17,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { api, type Trip, type Location, type ImageCropData } from "@/lib/api";
+import {
+  api,
+  type Trip,
+  type Location,
+  type TripMember,
+  type ImageCropData,
+  type UpsertBookingBody,
+} from "@/lib/api";
+import type { BookingUpsertPayload } from "@/components/itinerary/BookingDetailsSection";
 import { type TripUpdatePayload } from "@/components/trips/EditTripForm";
 import {
   DateChangeDialog,
@@ -43,6 +51,7 @@ export default function TripDetailPage() {
   const [locations, setLocations] = useState<Location[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [tripMembers, setTripMembers] = useState<TripMember[]>([]);
 
   const [dateChangeDialog, setDateChangeDialog] = useState<{
     payload: TripUpdatePayload;
@@ -93,12 +102,14 @@ export default function TripDetailPage() {
     setError(null);
     setLoading(true);
     try {
-      const [tripData, locationsData] = await Promise.all([
+      const [tripData, locationsData, membersData] = await Promise.all([
         api.trips.get(tripId),
         api.locations.list(tripId),
+        api.members.listMembers(tripId).catch(() => [] as TripMember[]),
       ]);
       setTrip(tripData);
       setLocations(locationsData);
+      setTripMembers(membersData);
     } catch (err) {
       if (
         err instanceof Error &&
@@ -423,24 +434,64 @@ export default function TripDetailPage() {
   }
 
   // Booking toggle path used by the itinerary row inline badge.
-  // Optimistic: patch tree first so the badge reflects the new state
-  // immediately, then persist + reconcile with server response.
+  // Syncs both the location flag AND the booking record atomically.
+  // Badge cycle: no → yes (creates booking "pending"), yes → yes_done
+  // (updates to "confirmed"), yes_done → no (deletes booking).
   async function handleBookingToggle(locationId: string, newStatus: string) {
     const prev = locations.find((l) => l.id === locationId);
     const previousStatus = prev?.requires_booking ?? "no";
     // Optimistic update — badge switches instantly
     syncLocationSummary(locationId, () => ({ requires_booking: newStatus }));
     try {
-      const updated = await api.locations.update(tripId, locationId, {
-        requires_booking: newStatus,
-      });
+      if (newStatus === "yes") {
+        // Create or update booking as "pending"
+        const result = await api.bookings.upsert(tripId, locationId, {
+          status: "pending",
+        });
+        syncLocationSummary(locationId, () => ({
+          requires_booking: "yes",
+          booking: {
+            id: result.id,
+            status: result.status,
+            booking_time: result.booking_time,
+            party_size: result.party_size,
+            confirmation_code: result.confirmation_code,
+            booked_by_name: result.booked_by_name,
+          },
+        }));
+      } else if (newStatus === "yes_done") {
+        // Update booking to "confirmed"
+        const result = await api.bookings.upsert(tripId, locationId, {
+          status: "confirmed",
+        });
+        syncLocationSummary(locationId, () => ({
+          requires_booking: "yes_done",
+          booking: {
+            id: result.id,
+            status: result.status,
+            booking_time: result.booking_time,
+            party_size: result.party_size,
+            confirmation_code: result.confirmation_code,
+            booked_by_name: result.booked_by_name,
+          },
+        }));
+      } else {
+        // "no" — delete the booking record; RPC atomically resets
+        // requires_booking to 'no', so no second call needed.
+        await api.bookings.delete(tripId, locationId).catch(() => {
+          // Booking may not exist yet — that's fine
+        });
+        syncLocationSummary(locationId, () => ({
+          requires_booking: "no",
+          booking: undefined,
+        }));
+      }
+      // Update the locations array for the Places tab badge
       setLocations((locs) =>
-        locs.map((loc) => (loc.id === locationId ? updated : loc))
+        locs.map((loc) =>
+          loc.id === locationId ? { ...loc, requires_booking: newStatus } : loc
+        )
       );
-      // Reconcile with server (handles server-side normalization)
-      syncLocationSummary(locationId, () => ({
-        requires_booking: updated.requires_booking,
-      }));
     } catch {
       // Rollback optimistic patch
       syncLocationSummary(locationId, () => ({
@@ -448,6 +499,44 @@ export default function TripDetailPage() {
       }));
       throw new Error("Failed to update booking status");
     }
+  }
+
+  // Booking details save path used by the itinerary row booking section.
+  // Calls the upsert endpoint, then syncs the booking summary into the
+  // itinerary tree so the badge/inspector reflect the update immediately.
+  async function handleSaveBookingDetails(
+    locationId: string,
+    data: BookingUpsertPayload
+  ) {
+    const result = await api.bookings.upsert(
+      tripId,
+      locationId,
+      data as UpsertBookingBody
+    );
+    // Sync the booking summary into the itinerary tree
+    syncLocationSummary(locationId, () => ({
+      requires_booking: result.status === "confirmed" ? "yes_done" : "yes",
+      booking: {
+        id: result.id,
+        status: result.status,
+        booking_time: result.booking_time,
+        party_size: result.party_size,
+        confirmation_code: result.confirmation_code,
+        booked_by_name: result.booked_by_name,
+      },
+    }));
+    // Also update the locations array (for the Places tab badge)
+    setLocations((locs) =>
+      locs.map((loc) =>
+        loc.id === locationId
+          ? {
+              ...loc,
+              requires_booking:
+                result.status === "confirmed" ? "yes_done" : "yes",
+            }
+          : loc
+      )
+    );
   }
 
   const editingLocation = editingLocationId
@@ -468,6 +557,7 @@ export default function TripDetailPage() {
     handleLocationNoteSave: handleMapNoteSave,
     handleLocationDelete: handleMapDelete,
     handleLocationBookingToggle: handleBookingToggle,
+    handleSaveBookingDetails,
   };
 
   return (
@@ -511,6 +601,7 @@ export default function TripDetailPage() {
         onCardClick={handleCardClick}
         onMapNoteSave={handleMapNoteSave}
         onMapDelete={handleMapDelete}
+        tripMembers={tripMembers}
         renderLocationDeleteTrigger={(loc) => (
           <ConfirmDialog
             trigger={

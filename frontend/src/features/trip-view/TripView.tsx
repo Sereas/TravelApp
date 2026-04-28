@@ -125,6 +125,8 @@ export interface TripViewProps {
   onMapNoteSave?: (locationId: string, nextNote: string) => Promise<void>;
   onMapDelete?: (locationId: string) => Promise<void>;
   renderLocationDeleteTrigger?: (location: Location) => ReactNode;
+  /** Trip members for the booking party member picker. */
+  tripMembers?: import("@/lib/api/types").TripMember[];
 }
 
 // ---------------------------------------------------------------------------
@@ -165,6 +167,7 @@ export function TripView({
   onMapNoteSave,
   onMapDelete,
   renderLocationDeleteTrigger,
+  tripMembers,
 }: TripViewProps) {
   const contextReadOnly = useReadOnly();
   const isReadOnly = readOnly || contextReadOnly;
@@ -595,6 +598,7 @@ export function TripView({
             itineraryState={itineraryState}
             itineraryMutations={isReadOnly ? undefined : itineraryMutations}
             onLocationCreated={handleItineraryLocationCreated}
+            tripMembers={tripMembers}
           />
         </div>
       )}

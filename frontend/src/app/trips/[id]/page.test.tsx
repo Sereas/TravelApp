@@ -75,9 +75,13 @@ const mockBatchAddLocationsToOption = vi.fn();
 const mockRemoveLocationFromOption = vi.fn();
 const mockReorderOptionLocations = vi.fn();
 const mockUpdateOptionLocation = vi.fn();
+const mockListMembers = vi.fn();
 
 vi.mock("@/lib/api", () => ({
   api: {
+    members: {
+      listMembers: (...args: unknown[]) => mockListMembers(...args),
+    },
     trips: {
       get: (...args: unknown[]) => mockGetTrip(...args),
       update: (...args: unknown[]) => mockUpdateTrip(...args),
@@ -171,6 +175,7 @@ describe("TripDetailPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockParams.id = "trip-1";
+    mockListMembers.mockResolvedValue([]);
   });
 
   it("shows loading spinner initially", () => {

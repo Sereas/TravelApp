@@ -3,6 +3,7 @@
 import re
 from datetime import date as date_type
 from datetime import datetime
+from datetime import time as time_type
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -392,6 +393,17 @@ class ReorderOptionLocationsBody(BaseModel):
     )
 
 
+class BookingSummary(BaseModel):
+    """Minimal booking info embedded in itinerary tree LocationSummary."""
+
+    id: str | None = Field(None, description="Booking UUID")
+    status: str | None = Field(None, description="pending | confirmed | cancelled")
+    booking_time: str | None = None
+    party_size: int | None = None
+    confirmation_code: str | None = None
+    booked_by_name: str | None = None
+
+
 class LocationSummary(BaseModel):
     """Minimal embedded location info used in itinerary views."""
 
@@ -411,6 +423,7 @@ class LocationSummary(BaseModel):
     user_image_url: str | None = None
     attribution_name: str | None = None
     attribution_uri: str | None = None
+    booking: BookingSummary | None = None
 
 
 class OptionLocationResponse(BaseModel):
@@ -754,6 +767,9 @@ class SharedLocationSummary(BaseModel):
     user_image_url: str | None = None
     attribution_name: str | None = None
     attribution_uri: str | None = None
+    booking_status: str | None = None
+    booking_time: str | None = None
+    booking_confirmation_code: str | None = None
 
 
 class SharedTripResponse(BaseModel):
@@ -857,3 +873,113 @@ class InviteAcceptResponse(BaseModel):
 
     trip_id: str
     role: str
+
+
+# ---------------------------------------------------------------------------
+# Location bookings
+# ---------------------------------------------------------------------------
+
+BOOKING_STATUS_VALUES = frozenset({"pending", "confirmed", "cancelled"})
+_CLEARABLE_BOOKING_FIELDS = frozenset(
+    {
+        "booking_time",
+        "party_size",
+        "party_members",
+        "booked_by_member_id",
+        "booked_by_name",
+        "confirmation_code",
+        "booking_url",
+        "notes",
+        "price_amount",
+        "price_currency",
+    }
+)
+_CURRENCY_PATTERN = r"^[A-Z]{3}$"
+
+
+class PartyMember(BaseModel):
+    """One member of the booking party."""
+
+    member_id: str | None = Field(
+        None, description="trip_members.id UUID, or null for non-app guests"
+    )
+    name: str = Field(..., min_length=1, max_length=255)
+
+
+class UpsertBookingBody(BaseModel):
+    """Request body for PUT upsert booking. All fields optional on update.
+
+    To explicitly clear a nullable field back to NULL, include its name in
+    ``clear_fields``.  For example ``{"clear_fields": ["price_amount", "price_currency"]}``
+    removes the price.  Fields listed in ``clear_fields`` are NULLed even if
+    the corresponding value parameter is omitted.
+    """
+
+    status: str | None = Field(None, description="pending | confirmed | cancelled")
+    booking_time: time_type | None = None
+    party_size: int | None = Field(None, gt=0)
+    party_members: list[PartyMember] | None = None
+    booked_by_member_id: str | None = Field(
+        None, description="trip_members.id of the person who booked"
+    )
+    booked_by_name: str | None = Field(None, max_length=255)
+    confirmation_code: str | None = Field(None, max_length=100)
+    booking_url: str | None = Field(None, max_length=2048)
+    notes: str | None = Field(None, max_length=2000)
+    price_amount: float | None = Field(None, ge=0)
+    price_currency: str | None = Field(None, min_length=3, max_length=3, pattern=_CURRENCY_PATTERN)
+    clear_fields: list[str] | None = Field(
+        None,
+        description=(
+            "Field names to explicitly set to NULL. "
+            "Valid names: booking_time, party_size, party_members, "
+            "booked_by_member_id, booked_by_name, confirmation_code, "
+            "booking_url, notes, price_amount, price_currency"
+        ),
+    )
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, v: str | None) -> str | None:
+        if v is not None and v not in BOOKING_STATUS_VALUES:
+            raise ValueError("status must be one of: pending, confirmed, cancelled")
+        return v
+
+    @field_validator("booking_url")
+    @classmethod
+    def validate_booking_url(cls, v: str | None) -> str | None:
+        if v is not None:
+            v = v.strip()
+            if v and not (v.lower().startswith("https://") or v.lower().startswith("http://")):
+                raise ValueError("booking_url must be an http/https URL")
+        return v
+
+    @field_validator("clear_fields")
+    @classmethod
+    def validate_clear_fields(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None:
+            invalid = set(v) - _CLEARABLE_BOOKING_FIELDS
+            if invalid:
+                raise ValueError(f"Invalid clear_fields: {sorted(invalid)}")
+        return v
+
+
+class BookingResponse(BaseModel):
+    """Response body for booking endpoints."""
+
+    id: str = Field(..., description="Booking UUID")
+    location_id: str
+    trip_id: str
+    status: str = Field(..., description="pending | confirmed | cancelled")
+    booking_time: str | None = None
+    party_size: int | None = None
+    party_members: list[PartyMember] | None = None
+    booked_by_member_id: str | None = None
+    booked_by_name: str | None = None
+    confirmation_code: str | None = None
+    booking_url: str | None = None
+    notes: str | None = None
+    price_amount: float | None = None
+    price_currency: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
