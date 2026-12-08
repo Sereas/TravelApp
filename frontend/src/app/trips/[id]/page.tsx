@@ -457,6 +457,10 @@ export default function TripDetailPage() {
             party_size: result.party_size,
             confirmation_code: result.confirmation_code,
             booked_by_name: result.booked_by_name,
+            booking_date_start: result.booking_date_start ?? null,
+            booking_date_end: result.booking_date_end ?? null,
+            price_amount: result.price_amount ?? null,
+            price_currency: result.price_currency ?? null,
           },
         }));
       } else if (newStatus === "yes_done") {
@@ -473,6 +477,10 @@ export default function TripDetailPage() {
             party_size: result.party_size,
             confirmation_code: result.confirmation_code,
             booked_by_name: result.booked_by_name,
+            booking_date_start: result.booking_date_start ?? null,
+            booking_date_end: result.booking_date_end ?? null,
+            price_amount: result.price_amount ?? null,
+            price_currency: result.price_currency ?? null,
           },
         }));
       } else {
@@ -523,6 +531,10 @@ export default function TripDetailPage() {
         party_size: result.party_size,
         confirmation_code: result.confirmation_code,
         booked_by_name: result.booked_by_name,
+        booking_date_start: result.booking_date_start ?? null,
+        booking_date_end: result.booking_date_end ?? null,
+        price_amount: result.price_amount ?? null,
+        price_currency: result.price_currency ?? null,
       },
     }));
     // Also update the locations array (for the Places tab badge)

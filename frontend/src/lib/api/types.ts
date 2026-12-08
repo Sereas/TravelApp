@@ -95,6 +95,10 @@ export interface BookingSummary {
   party_size: number | null;
   confirmation_code: string | null;
   booked_by_name: string | null;
+  booking_date_start: string | null; // ISO date "2026-06-15"
+  booking_date_end: string | null; // ISO date "2026-06-18", null for single-date
+  price_amount: number | null;
+  price_currency: string | null;
 }
 
 export interface LocationSummary {
@@ -340,6 +344,8 @@ export interface BookingResponse {
   notes: string | null;
   price_amount: number | null;
   price_currency: string | null;
+  booking_date_start: string | null;
+  booking_date_end: string | null;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -358,5 +364,7 @@ export interface UpsertBookingBody {
   notes?: string;
   price_amount?: number;
   price_currency?: string;
+  booking_date_start?: string;
+  booking_date_end?: string;
   clear_fields?: string[];
 }

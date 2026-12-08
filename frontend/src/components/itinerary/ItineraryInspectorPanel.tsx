@@ -73,9 +73,12 @@ export function ItineraryInspectorPanel({
   const hasWalk = walkDuration > 0 || walkDistance > 0;
   const hasTransfer = transferDuration > 0 || transferDistance > 0;
 
-  // Build booking entries from the current option's locations
+  // Build booking entries from the current option's locations.
+  // Deduplicate by location_id so the same hotel scheduled in multiple
+  // time periods (morning check-out + evening check-in) shows once.
   const bookingEntries: BookingSummaryEntry[] = useMemo(() => {
     if (!currentOption) return [];
+    const seen = new Set<string>();
     return currentOption.locations
       .filter(
         (ol) =>
@@ -83,13 +86,21 @@ export function ItineraryInspectorPanel({
           ol.location.requires_booking === "yes_done" ||
           ol.location.booking?.status
       )
+      .filter((ol) => {
+        if (seen.has(ol.location_id)) return false;
+        seen.add(ol.location_id);
+        return true;
+      })
       .map((ol) => ({
         locationName: ol.location.name,
         status: ol.location.booking?.status ?? "pending",
         booking_time: ol.location.booking?.booking_time ?? null,
         confirmation_code: ol.location.booking?.confirmation_code ?? null,
-        price_amount: null,
-        price_currency: null,
+        price_amount: ol.location.booking?.price_amount ?? null,
+        price_currency: ol.location.booking?.price_currency ?? null,
+        category: ol.location.category,
+        booking_date_start: ol.location.booking?.booking_date_start ?? null,
+        booking_date_end: ol.location.booking?.booking_date_end ?? null,
       }));
   }, [currentOption]);
 
@@ -148,7 +159,10 @@ export function ItineraryInspectorPanel({
             </div>
           )}
           {bookingEntries.length > 0 && (
-            <BookingsDaySummary bookings={bookingEntries} />
+            <BookingsDaySummary
+              bookings={bookingEntries}
+              dayDate={day?.date ?? null}
+            />
           )}
         </div>
       ) : (

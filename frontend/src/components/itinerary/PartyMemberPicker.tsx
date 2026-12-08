@@ -8,7 +8,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Plus, X, UserPlus } from "lucide-react";
+import { Plus, X, UserPlus, Check } from "lucide-react";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -24,6 +24,8 @@ export interface PartyMemberPickerProps {
   tripMembers: TripMember[];
   onChange: (members: PartyMemberEntry[]) => void;
   disabled?: boolean;
+  /** Render avatar circles instead of text chips. More compact and visual. */
+  avatarMode?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -41,15 +43,60 @@ function displayName(email: string | null): string {
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
 
+/** Get initials (first letter of first + last word, or first two letters). */
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+  return name.slice(0, 2).toUpperCase();
+}
+
+/** Deterministic color from name string. */
+const AVATAR_COLORS = [
+  "bg-amber-100 text-amber-700 border-amber-200",
+  "bg-emerald-100 text-emerald-700 border-emerald-200",
+  "bg-sky-100 text-sky-700 border-sky-200",
+  "bg-violet-100 text-violet-700 border-violet-200",
+  "bg-rose-100 text-rose-700 border-rose-200",
+  "bg-teal-100 text-teal-700 border-teal-200",
+  "bg-orange-100 text-orange-700 border-orange-200",
+  "bg-indigo-100 text-indigo-700 border-indigo-200",
+] as const;
+
+function avatarColor(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = name.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+}
+
 export function PartyMemberPicker({
   selected,
   tripMembers,
   onChange,
   disabled = false,
+  avatarMode = false,
 }: PartyMemberPickerProps) {
   const [open, setOpen] = useState(false);
   const [guestName, setGuestName] = useState("");
   const guestInputRef = useRef<HTMLInputElement>(null);
+
+  // Local set of selected member IDs — decoupled from parent props so that
+  // toggling a member doesn't cause a parent re-render that could reset
+  // the Popover's open state (AP-006 fix).
+  const [localSelectedIds, setLocalSelectedIds] = useState<Set<string>>(
+    () => new Set(selected.filter((s) => s.member_id).map((s) => s.member_id!))
+  );
+
+  // Sync local state when the `selected` prop changes from outside
+  // (e.g. different booking loaded).
+  useEffect(() => {
+    setLocalSelectedIds(
+      new Set(selected.filter((s) => s.member_id).map((s) => s.member_id!))
+    );
+  }, [selected]);
 
   // Focus the guest input when popover opens
   useEffect(() => {
@@ -60,22 +107,26 @@ export function PartyMemberPicker({
     }
   }, [open]);
 
-  const selectedMemberIds = new Set(
-    selected.filter((s) => s.member_id).map((s) => s.member_id!)
-  );
-
   const toggleMember = useCallback(
     (member: TripMember) => {
-      if (selectedMemberIds.has(member.id)) {
-        onChange(selected.filter((s) => s.member_id !== member.id));
-      } else {
-        onChange([
-          ...selected,
-          { member_id: member.id, name: displayName(member.email) },
-        ]);
-      }
+      const name = displayName(member.email);
+      setLocalSelectedIds((prev) => {
+        const next = new Set(prev);
+        let newSelected: PartyMemberEntry[];
+        if (next.has(member.id)) {
+          next.delete(member.id);
+          newSelected = selected.filter((s) => s.member_id !== member.id);
+        } else {
+          next.add(member.id);
+          newSelected = [...selected, { member_id: member.id, name }];
+        }
+        // Fire onChange async-ish so local state update is committed first
+        // This prevents the parent re-render from resetting popover state.
+        onChange(newSelected);
+        return next;
+      });
     },
-    [selected, selectedMemberIds, onChange]
+    [selected, onChange]
   );
 
   const addGuest = useCallback(() => {
@@ -89,11 +140,169 @@ export function PartyMemberPicker({
 
   const removeMember = useCallback(
     (index: number) => {
+      const entry = selected[index];
+      if (entry?.member_id) {
+        setLocalSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(entry.member_id!);
+          return next;
+        });
+      }
       onChange(selected.filter((_, i) => i !== index));
     },
     [selected, onChange]
   );
 
+  /* Shared popover content — uses localSelectedIds instead of recomputing
+     from `selected` prop so toggling doesn't depend on parent re-render. */
+  const popoverContent = (
+    <PopoverContent
+      align="start"
+      className="w-[min(16rem,calc(100vw-2rem))] p-0"
+      onOpenAutoFocus={(e) => e.preventDefault()}
+    >
+      {/* Trip members — styled toggle rows (AP-006 fix) */}
+      {tripMembers.length > 0 && (
+        <div className="p-2">
+          <p className="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            Trip members
+          </p>
+          <div className="space-y-0.5">
+            {tripMembers.map((member) => {
+              const checked = localSelectedIds.has(member.id);
+              const name = displayName(member.email);
+              return (
+                <button
+                  key={member.id}
+                  type="button"
+                  onClick={() => toggleMember(member)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
+                    checked
+                      ? "bg-brand/10 text-foreground"
+                      : "text-muted-foreground hover:bg-muted/60"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[9px] font-semibold",
+                      avatarColor(name)
+                    )}
+                  >
+                    {getInitials(name)}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-xs">
+                    {name}
+                  </span>
+                  {checked && (
+                    <Check size={12} className="shrink-0 text-brand" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Divider */}
+      {tripMembers.length > 0 && <div className="border-t border-border/40" />}
+
+      {/* Guest input */}
+      <div className="p-2">
+        <p className="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          Add guest
+        </p>
+        <div className="flex items-center gap-1.5">
+          <div className="relative flex-1">
+            <UserPlus
+              size={12}
+              className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground/40"
+            />
+            <input
+              ref={guestInputRef}
+              type="text"
+              value={guestName}
+              onChange={(e) => setGuestName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addGuest();
+                }
+              }}
+              placeholder="Guest name"
+              className="h-7 w-full rounded-md border border-border/60 bg-background pl-7 pr-2 text-xs text-foreground placeholder:text-muted-foreground/50 focus:border-brand/40 focus:outline-none focus:ring-1 focus:ring-brand/20"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={addGuest}
+            disabled={!guestName.trim()}
+            className="h-7 shrink-0 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-40"
+          >
+            Add
+          </button>
+        </div>
+      </div>
+    </PopoverContent>
+  );
+
+  /* ---- Avatar mode: named chips with initials circle + name (AP-005 fix) ---- */
+  if (avatarMode) {
+    return (
+      <div className="flex flex-wrap items-center gap-1">
+        {selected.map((entry, idx) => (
+          <span
+            key={entry.member_id ?? `guest-${idx}`}
+            className={cn(
+              "group/avatar relative inline-flex items-center gap-1 rounded-full border py-0.5 pl-0.5 pr-2 text-[11px]",
+              avatarColor(entry.name)
+            )}
+          >
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-inherit text-[9px] font-semibold">
+              {getInitials(entry.name)}
+            </span>
+            <span className="max-w-[72px] truncate">{entry.name}</span>
+            {!disabled && (
+              <button
+                type="button"
+                onClick={() => removeMember(idx)}
+                className={cn(
+                  "touch-target -mr-1 shrink-0 rounded-full p-0.5 transition-opacity duration-150",
+                  "opacity-0 pointer-events-none",
+                  "hover-hover:group-hover/avatar:opacity-100 hover-hover:group-hover/avatar:pointer-events-auto",
+                  "hover-none:opacity-100 hover-none:pointer-events-auto"
+                )}
+                aria-label={`Remove ${entry.name}`}
+              >
+                <X size={9} />
+              </button>
+            )}
+          </span>
+        ))}
+
+        {/* Add button */}
+        {!disabled && (
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  "flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-border/60 text-muted-foreground/50 transition-colors",
+                  "hover:border-primary/30 hover:bg-muted/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                )}
+                aria-label="Add party member"
+              >
+                <Plus size={11} />
+              </button>
+            </PopoverTrigger>
+            {popoverContent}
+          </Popover>
+        )}
+      </div>
+    );
+  }
+
+  /* ---- Default mode: text chips ---- */
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {/* Selected member chips */}
@@ -132,85 +341,7 @@ export function PartyMemberPicker({
               Add
             </button>
           </PopoverTrigger>
-          <PopoverContent
-            align="start"
-            className="w-[min(16rem,calc(100vw-2rem))] p-0"
-          >
-            {/* Trip members */}
-            {tripMembers.length > 0 && (
-              <div className="p-2">
-                <p className="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  Trip members
-                </p>
-                <div className="space-y-0.5">
-                  {tripMembers.map((member) => {
-                    const checked = selectedMemberIds.has(member.id);
-                    return (
-                      <label
-                        key={member.id}
-                        className={cn(
-                          "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted/60",
-                          checked && "bg-muted/40"
-                        )}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleMember(member)}
-                          className="h-3.5 w-3.5 rounded border-border accent-brand"
-                        />
-                        <span className="min-w-0 truncate text-xs">
-                          {member.email ?? "Unknown"}
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Divider */}
-            {tripMembers.length > 0 && (
-              <div className="border-t border-border/40" />
-            )}
-
-            {/* Guest input */}
-            <div className="p-2">
-              <p className="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                Add guest
-              </p>
-              <div className="flex items-center gap-1.5">
-                <div className="relative flex-1">
-                  <UserPlus
-                    size={12}
-                    className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground/40"
-                  />
-                  <input
-                    ref={guestInputRef}
-                    type="text"
-                    value={guestName}
-                    onChange={(e) => setGuestName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        addGuest();
-                      }
-                    }}
-                    placeholder="Guest name"
-                    className="h-7 w-full rounded-md border border-border/60 bg-background pl-7 pr-2 text-xs text-foreground placeholder:text-muted-foreground/50 focus:border-brand/40 focus:outline-none focus:ring-1 focus:ring-brand/20"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={addGuest}
-                  disabled={!guestName.trim()}
-                  className="h-7 shrink-0 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-40 disabled:pointer-events-none"
-                >
-                  Add
-                </button>
-              </div>
-            </div>
-          </PopoverContent>
+          {popoverContent}
         </Popover>
       )}
 

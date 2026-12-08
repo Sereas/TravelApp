@@ -103,7 +103,20 @@ Use sparingly:
 
 The UI should feel crafted, not styled.
 
-#### 7. Dense Where Needed, Minimal by Default
+#### 7. Right-Sized Fields
+
+Input field width is a cognitive signal — it tells the user how much data is expected. A time field should look like it holds a time. A confirmation code should look like it holds a code. A notes field should look like it holds a paragraph.
+
+Rules:
+
+- **Match width to data type.** Use `ch` units or constrained `max-w-` classes. A 5-character time input should not stretch 300px.
+- **Make the entire bordered area interactive.** If a field has a visible border, clicking anywhere inside it must do something (focus, expand, trigger). Dead space inside a bordered input is a lie.
+- **Pack related short fields into rows.** Time + Cost + Confirmation are all short-value fields — they can share a row instead of each taking 50% width.
+- **Let long-content fields breathe.** Notes, URLs, and free-text fields should be full-width. The distinction between "reference data" and "content data" should be visible.
+
+**If the field is wider than its longest realistic value, it's wrong.**
+
+#### 8. Dense Where Needed, Minimal by Default
 
 Default state: calm and focused. On interaction: rich and informative.
 
@@ -112,7 +125,7 @@ Use progressive disclosure:
 - Details appear only when relevant
 - Complexity is revealed, not shown upfront
 
-#### 8. Speed = Perceived Intelligence
+#### 9. Speed = Perceived Intelligence
 
 The interface must feel instant. Feedback is immediate:
 
@@ -147,6 +160,41 @@ The interface must feel instant. Feedback is immediate:
 ### Product North Star
 
 > _”Planning a trip should feel like arranging ideas in your head — fluid, visual, and effortless.”_
+
+---
+
+## Design Research Protocol
+
+### “Improve” Means Fewer Clicks, Not Different Colors
+
+When someone asks to improve a component, the answer is never “change the font” or “adjust the spacing.” Improvement is a user flow decision:
+
+- **Understand what the user is trying to accomplish** with this component.
+- **Map the current flow** — count the clicks, identify friction points, find unnecessary steps.
+- **Study how polished apps solve the same problem** — Google Travel, Wanderlog, Airbnb, Apple Maps, Notion. Not to copy, but to understand the range of approaches.
+- **Gather visual references** from Dribbble, Behance, and Mobbin for the specific component type.
+- **Design for minimum friction** — smooth, native-feeling, minimum clicks.
+
+The goal is always: the user's intent flows into action with zero obstacles.
+
+### Research Before Design
+
+The `design-research` skill (`.claude/skills/design-research/SKILL.md`) defines the full research protocol. For any non-trivial design work, the orchestrator runs this skill and passes a research brief to the designer agent before implementation begins.
+
+**Skip research only for:** bug fixes, token corrections, accessibility fixes, and direct unambiguous instructions.
+
+### Anti-Patterns Catalog
+
+Documented anti-patterns live in `frontend/design-antipatterns/ANTIPATTERNS.md` with screenshots in `frontend/design-antipatterns/screenshots/`.
+
+**The designer agent checks this catalog at two mandatory points:**
+
+1. **Before designing** — to avoid repeating known mistakes.
+2. **During Playwright verification** — to catch regressions in the live UI.
+
+When a new anti-pattern is discovered during design work, it must be added to the catalog immediately with a screenshot and explanation.
+
+See `frontend/design-antipatterns/ANTIPATTERNS.md` for the full catalog, severity guide, and entry template.
 
 ---
 
@@ -376,6 +424,8 @@ Must have `aria-label`. Use `lucide-react` icons exclusively — no emojis as UI
 
 Before delivering any UI change:
 
+- [ ] Checked `frontend/design-antipatterns/ANTIPATTERNS.md` — no documented anti-patterns repeated
+- [ ] User flow analyzed — click count is minimal for the primary action
 - [ ] Uses semantic color tokens, not hardcoded values
 - [ ] Works in both light and dark mode
 - [ ] Responsive at mobile (375px), tablet (768px), and desktop (1024px+)
@@ -386,3 +436,4 @@ Before delivering any UI change:
 - [ ] No duplicate icons in the same visual context
 - [ ] No `transition: all` — exact properties specified
 - [ ] `cn()` used for className composition
+- [ ] Playwright visual verification passed (including anti-pattern check)

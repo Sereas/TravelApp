@@ -584,6 +584,7 @@ export function ItineraryDayCard({
                 tpTrigger={tpTrigger}
                 currentOptionId={currentOption.id}
                 dayId={day.id}
+                dayDate={day.date ?? null}
                 calculatingRouteId={calculatingRouteId}
                 onTogglePick={handleTogglePick}
                 onDragStart={onDragStart}

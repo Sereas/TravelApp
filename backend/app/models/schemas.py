@@ -402,6 +402,10 @@ class BookingSummary(BaseModel):
     party_size: int | None = None
     confirmation_code: str | None = None
     booked_by_name: str | None = None
+    booking_date_start: str | None = None
+    booking_date_end: str | None = None
+    price_amount: float | None = None
+    price_currency: str | None = None
 
 
 class LocationSummary(BaseModel):
@@ -892,6 +896,8 @@ _CLEARABLE_BOOKING_FIELDS = frozenset(
         "notes",
         "price_amount",
         "price_currency",
+        "booking_date_start",
+        "booking_date_end",
     }
 )
 _CURRENCY_PATTERN = r"^[A-Z]{3}$"
@@ -928,13 +934,16 @@ class UpsertBookingBody(BaseModel):
     notes: str | None = Field(None, max_length=2000)
     price_amount: float | None = Field(None, ge=0)
     price_currency: str | None = Field(None, min_length=3, max_length=3, pattern=_CURRENCY_PATTERN)
+    booking_date_start: date_type | None = None
+    booking_date_end: date_type | None = None
     clear_fields: list[str] | None = Field(
         None,
         description=(
             "Field names to explicitly set to NULL. "
             "Valid names: booking_time, party_size, party_members, "
             "booked_by_member_id, booked_by_name, confirmation_code, "
-            "booking_url, notes, price_amount, price_currency"
+            "booking_url, notes, price_amount, price_currency, "
+            "booking_date_start, booking_date_end"
         ),
     )
 
@@ -963,6 +972,19 @@ class UpsertBookingBody(BaseModel):
                 raise ValueError(f"Invalid clear_fields: {sorted(invalid)}")
         return v
 
+    @model_validator(mode="after")
+    def validate_date_range(self) -> "UpsertBookingBody":
+        # Only validate when BOTH dates are in the same payload.
+        # Partial updates (only end or only start) are valid — the DB
+        # CHECK constraints enforce the full-state invariants.
+        if (
+            self.booking_date_start is not None
+            and self.booking_date_end is not None
+            and self.booking_date_end < self.booking_date_start
+        ):
+            raise ValueError("booking_date_end must be >= booking_date_start")
+        return self
+
 
 class BookingResponse(BaseModel):
     """Response body for booking endpoints."""
@@ -981,5 +1003,7 @@ class BookingResponse(BaseModel):
     notes: str | None = None
     price_amount: float | None = None
     price_currency: str | None = None
+    booking_date_start: str | None = None
+    booking_date_end: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None

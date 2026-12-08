@@ -172,6 +172,10 @@ def _rpc_rows_to_tree_data(
                     "booking_party_size": r.get("booking_party_size"),
                     "booking_confirmation_code": r.get("booking_confirmation_code"),
                     "booking_booked_by_name": r.get("booking_booked_by_name"),
+                    "booking_date_start": r.get("booking_date_start"),
+                    "booking_date_end": r.get("booking_date_end"),
+                    "booking_price_amount": r.get("booking_price_amount"),
+                    "booking_price_currency": r.get("booking_price_currency"),
                 }
 
     # Preserve day order (sort_order) and option order (option_index)

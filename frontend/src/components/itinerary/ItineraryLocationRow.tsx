@@ -37,7 +37,6 @@ import {
   Car,
   Clock,
   Footprints,
-  MapPin,
   TrainFront,
   Pencil,
   Check,
@@ -390,6 +389,8 @@ interface ItineraryLocationRowProps {
   tripMembers?: import("@/lib/api/types").TripMember[];
   /** Trip ID for fetching full booking details. */
   tripId?: string;
+  /** The day's date (ISO) — passed to BookingDetailsSection for calendar preselection. */
+  dayDate?: string | null;
 }
 
 export function ItineraryLocationRow({
@@ -424,6 +425,7 @@ export function ItineraryLocationRow({
   onSaveBookingDetails,
   tripMembers,
   tripId,
+  dayDate,
 }: ItineraryLocationRowProps) {
   const readOnly = useReadOnly();
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -473,8 +475,12 @@ export function ItineraryLocationRow({
           optionLocation.location.booking.confirmation_code ?? null,
         booking_url: null,
         notes: null,
-        price_amount: null,
-        price_currency: null,
+        price_amount: optionLocation.location.booking.price_amount ?? null,
+        price_currency: optionLocation.location.booking.price_currency ?? null,
+        booking_date_start:
+          optionLocation.location.booking.booking_date_start ?? null,
+        booking_date_end:
+          optionLocation.location.booking.booking_date_end ?? null,
       }
     : null;
 
@@ -545,7 +551,6 @@ export function ItineraryLocationRow({
   const showBookingSection =
     booking !== "no" || bookingData || canEditBookingDetails;
   const hasExpandedContent =
-    optionLocation.location.address ||
     optionLocation.location.working_hours ||
     optionLocation.location.note ||
     canEditNote ||
@@ -826,7 +831,7 @@ export function ItineraryLocationRow({
               transition={{ duration: 0.2, ease: "easeOut" }}
               className="overflow-hidden"
             >
-              <div className="mb-1 ml-1 mr-4 space-y-2.5 rounded-b-xl border border-border/40 bg-card px-4 py-3 shadow-sm">
+              <div className="mb-1 space-y-2.5 rounded-b-xl border border-border/40 bg-card px-4 py-3 shadow-sm">
                 {/* Note — primary content, shown first and prominently */}
                 {editingNote && canEditNote ? (
                   <InlineNoteEditor
@@ -867,7 +872,7 @@ export function ItineraryLocationRow({
                     }
                     aria-label={canEditNote ? "Click to edit note" : undefined}
                   >
-                    <p className="text-sm leading-relaxed text-foreground pr-6">
+                    <p className="text-sm leading-relaxed text-foreground/80 pr-6">
                       {optionLocation.location.note}
                     </p>
                     {canEditNote && (
@@ -890,7 +895,10 @@ export function ItineraryLocationRow({
                   </button>
                 ) : null}
 
-                {/* Booking details — between note and address */}
+                {/* Booking details — separated from note */}
+                {showBookingSection && (optionLocation.location.note || canEditNote || editingNote) && (
+                  <div className="border-t border-border/30" />
+                )}
                 {showBookingSection && (
                   <BookingDetailsSection
                     booking={bookingData}
@@ -904,45 +912,34 @@ export function ItineraryLocationRow({
                         : undefined
                     }
                     compact
+                    dayDate={dayDate}
                   />
                 )}
 
-                {/* Address + Hours — secondary metadata, muted and compact */}
-                {(optionLocation.location.address ||
-                  optionLocation.location.working_hours) && (
+                {/* Hours — secondary metadata, muted and compact */}
+                {optionLocation.location.working_hours && (
                   <div
                     className={cn(
-                      "space-y-1.5 text-xs text-muted-foreground",
+                      "text-xs text-muted-foreground",
                       (optionLocation.location.note || canEditNote) &&
                         "border-t border-border/30 pt-2.5"
                     )}
                   >
-                    {optionLocation.location.address && (
-                      <div className="flex items-start gap-1.5">
-                        <MapPin
-                          size={11}
-                          className="mt-0.5 shrink-0 opacity-40"
-                        />
-                        <span>{optionLocation.location.address}</span>
-                      </div>
-                    )}
-                    {optionLocation.location.working_hours && (
-                      <div className="flex items-start gap-1.5">
-                        <Clock
-                          size={11}
-                          className="mt-0.5 shrink-0 opacity-40"
-                        />
-                        <span className="whitespace-pre-wrap">
-                          {formatHoursLines(
-                            optionLocation.location.working_hours
-                          ).map((line, index) => (
-                            <span key={index} className="block">
-                              {line}
-                            </span>
-                          ))}
-                        </span>
-                      </div>
-                    )}
+                    <div className="flex items-start gap-1.5">
+                      <Clock
+                        size={11}
+                        className="mt-0.5 shrink-0 opacity-40"
+                      />
+                      <span className="whitespace-pre-wrap">
+                        {formatHoursLines(
+                          optionLocation.location.working_hours
+                        ).map((line, index) => (
+                          <span key={index} className="block">
+                            {line}
+                          </span>
+                        ))}
+                      </span>
+                    </div>
                   </div>
                 )}
               </div>

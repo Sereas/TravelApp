@@ -60,6 +60,9 @@ logs/
 docs/
 backlog/
 
+# Design anti-pattern screenshots (local-only references)
+frontend/design-antipatterns/screenshots/
+
 # OS
 .DS_Store
 Thumbs.db

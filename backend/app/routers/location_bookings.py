@@ -18,7 +18,9 @@ _BOOKING_SELECT = (
     "id, location_id, trip_id, status, booking_time, party_size, "
     "party_members, booked_by_member_id, booked_by_name, "
     "confirmation_code, booking_url, notes, "
-    "price_amount, price_currency, created_at, updated_at"
+    "price_amount, price_currency, "
+    "booking_date_start, booking_date_end, "
+    "created_at, updated_at"
 )
 
 
@@ -41,6 +43,8 @@ def _booking_to_response(row: dict) -> BookingResponse:
         notes=row.get("notes"),
         price_amount=(float(row["price_amount"]) if row.get("price_amount") is not None else None),
         price_currency=row.get("price_currency"),
+        booking_date_start=row.get("booking_date_start"),
+        booking_date_end=row.get("booking_date_end"),
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
     )
@@ -130,6 +134,10 @@ async def upsert_booking(
         rpc_params["p_price_amount"] = body.price_amount
     if body.price_currency is not None:
         rpc_params["p_price_currency"] = body.price_currency
+    if body.booking_date_start is not None:
+        rpc_params["p_booking_date_start"] = body.booking_date_start.isoformat()
+    if body.booking_date_end is not None:
+        rpc_params["p_booking_date_end"] = body.booking_date_end.isoformat()
     if clear_fields:
         rpc_params["p_clear_fields"] = clear_fields
 

@@ -100,7 +100,7 @@ describe("ItineraryLocationRow", () => {
   it("shows extra details when expanded", () => {
     renderRow({ expanded: true });
 
-    expect(screen.getByText(/champ de mars/i)).toBeInTheDocument();
+    // Address is intentionally not shown (city already visible in subtitle)
     expect(screen.getByText(/9:00-23:00/)).toBeInTheDocument();
   });
 

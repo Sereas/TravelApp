@@ -136,6 +136,10 @@ def build_location_summary(row: dict | None, location_id: str) -> LocationSummar
             party_size=row.get("booking_party_size"),
             confirmation_code=row.get("booking_confirmation_code"),
             booked_by_name=row.get("booking_booked_by_name"),
+            booking_date_start=row.get("booking_date_start"),
+            booking_date_end=row.get("booking_date_end"),
+            price_amount=row.get("booking_price_amount"),
+            price_currency=row.get("booking_price_currency"),
         )
 
     return LocationSummary(

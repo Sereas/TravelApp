@@ -36,6 +36,8 @@ interface ItineraryDayTimelineProps {
   tpTrigger: MutableRefObject<HTMLDivElement | null>;
   currentOptionId: string | null;
   dayId: string;
+  /** The day's date (ISO) — for calendar preselection in booking date pickers. */
+  dayDate?: string | null;
   calculatingRouteId: string | null;
   onTogglePick: (locationId: string) => void;
   onDragStart: (locationId: string, e: React.DragEvent) => void;
@@ -106,6 +108,7 @@ export function ItineraryDayTimeline({
   tpTrigger,
   currentOptionId,
   dayId,
+  dayDate,
   calculatingRouteId,
   onTogglePick,
   onDragStart,
@@ -241,6 +244,7 @@ export function ItineraryDayTimeline({
                     onSaveBookingDetails={onSaveBookingDetails}
                     tripMembers={tripMembers}
                     tripId={tripId}
+                    dayDate={dayDate}
                   />
                 );
               })}
