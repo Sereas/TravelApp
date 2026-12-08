@@ -13,6 +13,11 @@ fail() { echo -e "${RED}✗ $1${RESET}"; exit 1; }
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
+echo -e "${BOLD}── Pre-commit: private files${RESET}"
+git diff --cached --name-only --diff-filter=ACMR | bash .githooks/check-private-files.sh \
+  || fail "private working files are staged"
+pass "no private files staged"
+
 echo -e "${BOLD}── Pre-commit: Python lint (ruff)${RESET}"
 if command -v ruff &>/dev/null; then
   ruff check . || fail "ruff check failed"

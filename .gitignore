@@ -83,3 +83,21 @@ frontend/next-env.d.ts
 
 # Ad-hoc screenshots at the repo root
 /*.png
+
+# Private working files: this repo is public. Never commit research, reports,
+# audits or findings. Enforced by .githooks/check-private-files.sh (keep in sync).
+/reports/
+/research_notes/
+research_notes/
+/audits/
+/audit/
+/security-audit*/
+/security_audit*/
+/private/
+/scratch/
+*[Aa]udit*.md
+*[Aa]udit*.pdf
+*[Aa]udit*.html
+*[Ff]indings*.md
+*[Pp]entest*
+*.pdf

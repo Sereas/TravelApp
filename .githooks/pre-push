@@ -16,6 +16,18 @@ header() { echo -e "\n${BOLD}── $1${RESET}"; }
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
+# ── 0. Private files ──────────────────────────────────────────────────────────
+# Checks the full tree of every ref being pushed, so a commit made with
+# --no-verify or `git add -f` is still caught before it reaches GitHub.
+header "Private files (public repo)"
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+  [ -z "${local_sha:-}" ] && continue
+  [[ "$local_sha" =~ ^0+$ ]] && continue   # branch deletion
+  git ls-tree -r --name-only "$local_sha" | bash .githooks/check-private-files.sh \
+    || fail "refusing to push private working files"
+done
+pass "no private files in pushed refs"
+
 # ── 1. Python lint ────────────────────────────────────────────────────────────
 header "Python lint (ruff)"
 if command -v ruff &>/dev/null; then
