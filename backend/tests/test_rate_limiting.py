@@ -6,9 +6,11 @@ isolated from the main application.
 
 import base64
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock
+from uuid import UUID
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from slowapi import Limiter
@@ -141,38 +143,137 @@ def test_rate_limit_per_user_isolation():
 
 
 # ---------------------------------------------------------------------------
-# Test 4: get_user_rate_limit_key extracts sub from a valid Bearer token
+# Test 4: key is the VERIFIED user id (request.state.user_id), never a token claim
 # ---------------------------------------------------------------------------
 
 
-def test_user_key_extracts_sub_from_jwt():
-    """Key function returns the JWT `sub` claim for authenticated requests."""
-    sub = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-    token = _make_jwt_with_sub(sub)
-
+def _mock_request(headers: dict, user_id=None, host: str = "127.0.0.1"):
     mock_request = MagicMock(spec=Request)
-    mock_request.headers = {"authorization": f"Bearer {token}"}
-    # Simulate starlette's client attribute used by get_remote_address fallback
+    mock_request.headers = headers
     mock_request.client = MagicMock()
-    mock_request.client.host = "127.0.0.1"
+    mock_request.client.host = host
+    mock_request.state = SimpleNamespace(**({"user_id": user_id} if user_id else {}))
+    return mock_request
 
-    result = get_user_rate_limit_key(mock_request)
 
-    assert result == sub, f"Expected key function to return sub '{sub}', got '{result}'"
+def test_user_key_uses_verified_user_id_from_request_state():
+    uid = UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+    req = _mock_request({}, user_id=uid)
+    assert get_user_rate_limit_key(req) == str(uid)
+
+
+def test_user_key_ignores_unverified_token_sub():
+    """A forged token (bad signature) must not land in the victim's bucket."""
+    token = _make_jwt_with_sub("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+    req = _mock_request({"authorization": f"Bearer {token}"}, host="10.0.0.9")
+    assert get_user_rate_limit_key(req) == "10.0.0.9"
 
 
 # ---------------------------------------------------------------------------
-# Test 5: get_user_rate_limit_key falls back to IP on a malformed token
+# Test 5: falls back to IP when nothing verified is available
 # ---------------------------------------------------------------------------
 
 
 def test_user_key_falls_back_to_ip_on_bad_token():
-    """Key function falls back to client IP when the token cannot be parsed."""
-    mock_request = MagicMock(spec=Request)
-    mock_request.headers = {"authorization": "Bearer this-is-not-a-jwt"}
-    mock_request.client = MagicMock()
-    mock_request.client.host = "10.0.0.1"
+    req = _mock_request({"authorization": "Bearer this-is-not-a-jwt"}, host="10.0.0.1")
+    assert get_user_rate_limit_key(req) == "10.0.0.1"
 
-    result = get_user_rate_limit_key(mock_request)
 
-    assert result == "10.0.0.1", f"Expected IP fallback '10.0.0.1', got '{result}'"
+def test_user_key_ignores_non_uuid_state_value():
+    """Defensive: only a real UUID set by the auth dependency is trusted."""
+    req = _mock_request({}, user_id="attacker-controlled", host="10.0.0.2")
+    assert get_user_rate_limit_key(req) == "10.0.0.2"
+
+
+# ---------------------------------------------------------------------------
+# Test 6: end-to-end with the real auth dependency
+# ---------------------------------------------------------------------------
+
+
+def test_real_auth_dependency_buckets_per_verified_user(monkeypatch):
+    import jwt as pyjwt
+    from slowapi.middleware import SlowAPIMiddleware
+
+    from backend.app.core.config import get_settings
+    from backend.app.dependencies import get_current_user_id
+
+    monkeypatch.setenv("SUPABASE_URL", "")
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", "rl-secret")
+    monkeypatch.delenv("AUTH_MODE", raising=False)
+    get_settings.cache_clear()
+
+    test_limiter = Limiter(key_func=get_user_rate_limit_key)
+    app = FastAPI()
+    app.state.limiter = test_limiter
+    app.add_middleware(SlowAPIMiddleware)
+    app.add_exception_handler(RateLimitExceeded, _custom_429_handler)
+
+    @app.get("/me")
+    @test_limiter.limit("1/minute")
+    def me(request: Request, user_id: UUID = Depends(get_current_user_id)):
+        return {"ok": True}
+
+    def tok(sub, secret="rl-secret"):
+        return pyjwt.encode(
+            {"sub": sub, "aud": "authenticated", "exp": 4102444800}, secret, algorithm="HS256"
+        )
+
+    user_a = "11111111-1111-1111-1111-111111111111"
+    user_b = "22222222-2222-2222-2222-222222222222"
+    client = TestClient(app, raise_server_exceptions=False)
+    h = lambda t: {"Authorization": f"Bearer {t}"}  # noqa: E731
+
+    assert client.get("/me", headers=h(tok(user_a))).status_code == 200
+    # Same IP, other verified user: own bucket
+    assert client.get("/me", headers=h(tok(user_b))).status_code == 200
+    # Forged tokens for user A (bad signature) are rejected and do not burn A's bucket
+    for _ in range(3):
+        assert client.get("/me", headers=h(tok(user_a, "wrong"))).status_code == 401
+    # A's real second request is the one that gets limited
+    assert client.get("/me", headers=h(tok(user_a))).status_code == 429
+
+
+def test_storage_uri_setting_defaults_to_memory_and_is_configurable(monkeypatch):
+    from backend.app.core.config import get_settings
+
+    monkeypatch.delenv("RATE_LIMIT_STORAGE_URI", raising=False)
+    get_settings.cache_clear()
+    assert get_settings().rate_limit_storage_uri == "memory://"
+    monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "redis://cache:6379")
+    get_settings.cache_clear()
+    assert get_settings().rate_limit_storage_uri == "redis://cache:6379"
+
+
+# ---------------------------------------------------------------------------
+# Default limits must apply to routes added via include_router
+# ---------------------------------------------------------------------------
+
+
+def test_default_limit_applies_to_included_router_routes_but_not_exempt():
+    """Regression: FastAPI >= 0.16x hid included routes from slowapi's route lookup."""
+    from fastapi import APIRouter
+
+    from backend.app.core.rate_limit import DefaultLimitSlowAPIMiddleware
+
+    test_limiter = Limiter(key_func=get_remote_address, default_limits=["2/minute"])
+    app = FastAPI()
+    app.state.limiter = test_limiter
+    app.add_middleware(DefaultLimitSlowAPIMiddleware)
+    app.add_exception_handler(RateLimitExceeded, _custom_429_handler)
+
+    router = APIRouter(prefix="/items")
+
+    @router.get("/{item_id}")
+    async def item(item_id: str):
+        return {"ok": True}
+
+    @router.get("/probe/health")
+    @test_limiter.exempt
+    async def probe():
+        return {"ok": True}
+
+    app.include_router(router, prefix="/api/v1")
+    client = TestClient(app, raise_server_exceptions=False)
+
+    assert [client.get("/api/v1/items/probe/health").status_code for _ in range(5)] == [200] * 5
+    assert [client.get("/api/v1/items/a").status_code for _ in range(3)] == [200, 200, 429]

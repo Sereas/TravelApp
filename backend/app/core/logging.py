@@ -57,8 +57,15 @@ def setup_logging() -> None:
     root_logger.addHandler(handler)
     root_logger.setLevel(log_level)
 
-    logging.getLogger("uvicorn.access").handlers.clear()
-    logging.getLogger("uvicorn.access").propagate = True
+    # S3: RequestLoggingMiddleware is the access log. uvicorn.access would log
+    # full paths (share/invite tokens), so it is disabled entirely.
+    access_logger = logging.getLogger("uvicorn.access")
+    access_logger.handlers.clear()
+    access_logger.propagate = False
+    access_logger.disabled = True
+    # httpx logs every outbound URL at INFO (Supabase URLs, Places session tokens).
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     logging.getLogger("uvicorn.error").handlers.clear()
     logging.getLogger("uvicorn.error").propagate = True
 

@@ -40,6 +40,30 @@ _ALLOWED_PHOTO_HOSTS = frozenset(
 )
 
 
+_SHORT_LINK_HOSTS = frozenset({"goo.gl", "maps.app.goo.gl", "app.goo.gl"})
+
+
+def _is_short_link_url(url: str) -> bool:
+    """True for https URLs whose parsed hostname is exactly a Google short-link host."""
+    try:
+        parsed = urlparse(url)
+        return parsed.scheme == "https" and (parsed.hostname or "").lower() in _SHORT_LINK_HOSTS
+    except ValueError:
+        return False
+
+
+def _is_redirect_target_allowed(url: str) -> bool:
+    """A redirect hop may only lead to another short link or to google.com itself (https)."""
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+    except ValueError:
+        return False
+    if parsed.scheme != "https":
+        return False
+    return host in _SHORT_LINK_HOSTS or host == "google.com" or host.endswith(".google.com")
+
+
 class GooglePlacesDisabledError(RuntimeError):
     """Raised when Google Places integration is not configured."""
 
@@ -121,12 +145,15 @@ class GooglePlacesClient:
         Uses skipHttpRedirect=true to get the photoUri in JSON, then downloads
         the actual image bytes from that URI.
         """
+        if not _PHOTO_RESOURCE_RE.match(photo_resource_name or ""):
+            raise ValueError("Invalid photo resource name")
+        # The key goes in a header, never in the URL: httpx error messages (and therefore
+        # logs) print the full request URL.
         url = (
             f"{self._MEDIA_URL}/{photo_resource_name}/media"
-            f"?maxWidthPx={max_width_px}&maxHeightPx={max_height_px}"
-            f"&key={self._api_key}&skipHttpRedirect=true"
+            f"?maxWidthPx={max_width_px}&maxHeightPx={max_height_px}&skipHttpRedirect=true"
         )
-        resp = self._http.get(url)
+        resp = self._http.get(url, headers={"X-Goog-Api-Key": self._api_key})
         resp.raise_for_status()
         photo_uri = resp.json().get("photoUri")
         if not photo_uri:
@@ -392,9 +419,11 @@ class GooglePlacesClient:
         return result
 
     def _follow_redirects_if_needed(self, url: str) -> str:
-        parsed = urlparse(url)
-        host = parsed.netloc.lower()
-        if "maps.app.goo.gl" not in host and "goo.gl" not in host:
+        # SSRF guard: only ever request real Google short-link hosts over https. The host
+        # is taken from the parsed hostname (not a substring of netloc, which
+        # "http://goo.gl@169.254.169.254/" or "maps.app.goo.gl.evil.example" would satisfy)
+        # and every redirect hop is validated again before it is requested.
+        if not _is_short_link_url(url):
             return url
         # Follow redirects manually and stop as soon as we land on a Google Maps
         # URL.  Using follow_redirects=True would blindly chase all hops including
@@ -426,6 +455,13 @@ class GooglePlacesClient:
             )
             location = resp.headers.get("location") or ""
             if not location or resp.status_code not in (301, 302, 303, 307, 308):
+                break
+            if not _is_redirect_target_allowed(location):
+                logger.warning(
+                    "places_redirect_blocked",
+                    host=urlparse(location).hostname,
+                    error_category="ssrf",
+                )
                 break
             current_url = location
             if "google.com/maps" in current_url:

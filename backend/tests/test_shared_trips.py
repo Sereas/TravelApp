@@ -102,6 +102,9 @@ class _SharesTable:
     def limit(self, n):
         return self
 
+    def order(self, *a, **kw):
+        return self
+
     def execute(self):
         if self._mode == "select":
             if self._active_share:

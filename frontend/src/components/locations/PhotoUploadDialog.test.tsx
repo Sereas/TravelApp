@@ -157,4 +157,65 @@ describe("PhotoUploadDialog", () => {
       );
     });
   });
+
+  describe("upload errors", () => {
+    beforeEach(() => {
+      // jsdom has no image decoding or canvas: stub just enough for resizeOnly.
+      vi.stubGlobal(
+        "Image",
+        class {
+          width = 800;
+          height = 500;
+          onload: (() => void) | null = null;
+          set src(_v: string) {
+            setTimeout(() => this.onload?.(), 0);
+          }
+        }
+      );
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+        drawImage: vi.fn(),
+      } as unknown as CanvasRenderingContext2D);
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) =>
+        cb(new Blob(["x"], { type: "image/webp" }))
+      );
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it("shows a specific message when the server rejects the file as too large (413)", async () => {
+      const { ApiError } = await import("@/lib/api/transport");
+      const user = userEvent.setup();
+      const onUpload = vi
+        .fn()
+        .mockRejectedValue(new ApiError("Payload Too Large", 413));
+      render(<PhotoUploadDialog {...defaultProps} onUpload={onUpload} />);
+
+      await user.upload(screen.getByTestId("file-input"), createMockFile());
+      await waitFor(() =>
+        expect(screen.getByTestId("cropper-mock")).toBeInTheDocument()
+      );
+      await user.click(screen.getByRole("button", { name: /save/i }));
+
+      expect(
+        await screen.findByText(/image is too large/i)
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/payload too large/i)).toBeNull();
+    });
+
+    it("still shows the server message for other upload errors", async () => {
+      const user = userEvent.setup();
+      const onUpload = vi.fn().mockRejectedValue(new Error("Boom from server"));
+      render(<PhotoUploadDialog {...defaultProps} onUpload={onUpload} />);
+
+      await user.upload(screen.getByTestId("file-input"), createMockFile());
+      await waitFor(() =>
+        expect(screen.getByTestId("cropper-mock")).toBeInTheDocument()
+      );
+      await user.click(screen.getByRole("button", { name: /save/i }));
+
+      expect(await screen.findByText(/boom from server/i)).toBeInTheDocument();
+    });
+  });
 });

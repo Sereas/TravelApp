@@ -22,4 +22,35 @@ describe("ErrorBanner", () => {
     render(<ErrorBanner message="Error" />);
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
+
+  it("renders a Dismiss button (default label) when onDismiss is provided, without Try again", async () => {
+    const onDismiss = vi.fn();
+    render(<ErrorBanner message="Failed" onDismiss={onDismiss} />);
+    expect(
+      screen.queryByRole("button", { name: /try again/i })
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+  });
+
+  it("supports custom retryLabel and dismissLabel and renders both actions", async () => {
+    const onRetry = vi.fn();
+    const onDismiss = vi.fn();
+    render(
+      <ErrorBanner
+        message="Failed"
+        onRetry={onRetry}
+        retryLabel="Retry move"
+        onDismiss={onDismiss}
+        dismissLabel="Close"
+      />
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Retry move" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(
+      screen.queryByRole("button", { name: /try again/i })
+    ).not.toBeInTheDocument();
+  });
 });

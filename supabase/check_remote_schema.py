@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,27 +13,107 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_PATH = REPO_ROOT / "supabase" / "schema.sql"
 
 
+_DOLLAR_TAG_RE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+
+# Top-level lines pg_dump emits for the session / psql, dropped when they start at column 0.
+_SESSION_PREFIXES = (
+    "SELECT pg_catalog.set_config",
+    "\\connect ",
+    "\\restrict ",
+    "\\unrestrict ",
+)
+
+
+class _LexState:
+    """Quoting state carried across lines: inside a dollar-quoted body / string literal?"""
+
+    __slots__ = ("dollar_tag", "in_double", "in_single")
+
+    def __init__(self) -> None:
+        self.dollar_tag: str | None = None
+        self.in_single = False
+        self.in_double = False
+
+    @property
+    def quoted(self) -> bool:
+        return self.dollar_tag is not None or self.in_single or self.in_double
+
+
+def _advance(line: str, state: _LexState) -> None:
+    """Update ``state`` by scanning one line (dollar quotes, '...' strings, "..." identifiers)."""
+    i, n = 0, len(line)
+    while i < n:
+        ch = line[i]
+        if state.dollar_tag is not None:
+            if line.startswith(state.dollar_tag, i):
+                i += len(state.dollar_tag)
+                state.dollar_tag = None
+            else:
+                i += 1
+        elif state.in_single:
+            if ch == "'":
+                state.in_single = False  # '' escapes toggle out and straight back in
+            i += 1
+        elif state.in_double:
+            if ch == '"':
+                state.in_double = False
+            i += 1
+        elif line.startswith("--", i):
+            return  # rest of the line is a comment
+        elif ch == "'":
+            state.in_single = True
+            i += 1
+        elif ch == '"':
+            state.in_double = True
+            i += 1
+        elif ch == "$":
+            m = _DOLLAR_TAG_RE.match(line, i)
+            # not an identifier continuation like abc$$ and not a $1 parameter
+            if m and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")):
+                state.dollar_tag = m.group(0)
+                i = m.end()
+            else:
+                i += 1
+        else:
+            i += 1
+
+
+def _is_toplevel_noise(raw_line: str) -> bool:
+    """True for pg_dump session statements and comments that sit OUTSIDE any quoting."""
+    stripped = raw_line.strip()
+    if stripped.startswith("--"):
+        return True
+    # Only complete, column-0 session statements: `SET name = value;` / `RESET name;`.
+    # Indented `SET search_path ...` inside a CREATE FUNCTION header is NOT noise.
+    if raw_line.startswith(("SET ", "RESET ")) and stripped.endswith(";"):
+        return True
+    return raw_line.startswith(_SESSION_PREFIXES)
+
+
 def normalize_sql(text: str) -> str:
-    ignored_prefixes = (
-        "--",
-        "SET ",
-        "RESET ",
-        "SELECT pg_catalog.set_config",
-        "\\connect ",
-        "\\restrict ",
-        "\\unrestrict ",
-    )
+    """Normalise a pg_dump so it can be diffed against the snapshot.
+
+    Drops only top-level noise (comments, column-0 ``SET x = y;`` / ``RESET`` session
+    statements, psql meta-commands) and collapses repeated blank lines there. Anything
+    inside a dollar-quoted function body or a multi-line string literal is kept verbatim,
+    as are indented ``SET search_path`` clauses of CREATE FUNCTION headers.
+    """
     kept_lines: list[str] = []
     previous_blank = False
+    state = _LexState()
 
     for raw_line in text.splitlines():
-        line = raw_line.rstrip()
-        stripped = line.strip()
-
-        if any(stripped.startswith(prefix) for prefix in ignored_prefixes):
+        if state.quoted:
+            kept_lines.append(raw_line)  # body / literal line: untouched
+            previous_blank = False
+            _advance(raw_line, state)
             continue
 
-        if not stripped:
+        line = raw_line.rstrip()
+        if _is_toplevel_noise(line):
+            continue
+
+        if not line.strip():
             if previous_blank:
                 continue
             previous_blank = True
@@ -41,6 +122,7 @@ def normalize_sql(text: str) -> str:
 
         previous_blank = False
         kept_lines.append(line)
+        _advance(line, state)
 
     normalized = "\n".join(kept_lines).strip()
     return normalized + "\n"

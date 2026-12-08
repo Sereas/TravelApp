@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ErrorBanner } from "@/components/feedback/ErrorBanner";
 import { createBrowserClient } from "@/lib/supabase";
+import { safeInternalPath } from "@/lib/safe-url";
 
 type AuthMode = "login" | "signup";
 
@@ -13,7 +14,8 @@ export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const passwordUpdated = searchParams.get("message") === "password_updated";
-  const redirectTo = searchParams.get("redirect");
+  // Only same-origin paths are honoured; anything else falls back to /trips.
+  const redirectTo = safeInternalPath(searchParams.get("redirect"));
   const initialTab = searchParams.get("tab");
 
   useEffect(() => {

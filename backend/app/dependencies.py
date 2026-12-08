@@ -9,6 +9,7 @@ import structlog
 from fastapi import Depends, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.clients.google_places import GooglePlacesClient, GooglePlacesDisabledError
 from backend.app.clients.google_routes import GoogleRoutesClient
@@ -19,6 +20,10 @@ logger: structlog.stdlib.BoundLogger = structlog.get_logger("auth")
 _scheme = HTTPBearer(auto_error=False)
 
 
+_JWKS_TIMEOUT_SECONDS = 5
+_JWT_LEEWAY_SECONDS = 30
+
+
 @lru_cache
 def _get_jwk_client() -> PyJWKClient | None:
     """Create and cache the JWKS client (process lifetime).
@@ -26,61 +31,65 @@ def _get_jwk_client() -> PyJWKClient | None:
     LOW-04: ``cache_keys=True`` caches signing keys but automatically fetches
     new keys when a token presents an unknown ``kid`` (key ID). This handles
     Supabase key rotation without needing a process restart.
+    The fetch has a hard timeout so a slow JWKS endpoint cannot pin a worker.
     """
     settings = get_settings()
     if settings.supabase_url:
         jwks_url = f"{settings.supabase_url}/auth/v1/.well-known/jwks.json"
-        return PyJWKClient(jwks_url, cache_keys=True)
+        return PyJWKClient(jwks_url, cache_keys=True, timeout=_JWKS_TIMEOUT_SECONDS)
     return None
 
 
 def _verify_token(token: str) -> dict:
-    """Verify JWT using JWKS (ES256) with HS256 fallback for local/test only.
+    """Verify a Supabase JWT according to the configured AUTH_MODE.
 
-    CRIT-01: HS256 path always enforces audience="authenticated".
-    CRIT-02: Only JWT-specific errors fall through to HS256; network errors
-    (ConnectionError, TimeoutError, etc.) propagate and cause 401.
+    jwks: asymmetric ES256 via the project JWKS. Never falls back to HS256, so a
+        leaked/guessable shared secret cannot mint accepted tokens. Requires
+        exp/iat/sub/aud/iss, issuer match, and role == "authenticated".
+        JWKS network failures propagate (fail closed -> 401).
+    hs256: shared secret (local/test). Requires exp/sub/aud; iss only if the
+        issuer is configured explicitly.
     """
     settings = get_settings()
 
-    jwk_client = _get_jwk_client()
-    if jwk_client:
-        try:
-            signing_key = jwk_client.get_signing_key_from_jwt(token)
-            return pyjwt.decode(
-                token,
-                signing_key.key,
-                algorithms=["ES256"],
-                audience="authenticated",
-            )
-        except pyjwt.exceptions.PyJWKClientConnectionError:
-            # Network failure reaching JWKS endpoint — fail closed, do NOT
-            # fall through to HS256.  Let the outer handler return 401.
-            raise
-        except pyjwt.PyJWTError as exc:
-            # Token-level errors (bad signature, expired, wrong algorithm,
-            # key-not-found) — fall through to HS256 for local/test envs.
-            logger.debug("jwks_verification_failed", error=str(exc), error_type=type(exc).__name__)
+    if settings.auth_mode == "jwks":
+        jwk_client = _get_jwk_client()
+        if jwk_client is None:
+            raise pyjwt.InvalidTokenError("JWKS is not configured")
+        signing_key = jwk_client.get_signing_key_from_jwt(token)
+        payload = pyjwt.decode(
+            token,
+            signing_key.key,
+            algorithms=["ES256"],
+            audience="authenticated",
+            issuer=settings.supabase_jwt_issuer,
+            leeway=_JWT_LEEWAY_SECONDS,
+            options={"require": ["exp", "iat", "sub", "aud", "iss"]},
+        )
+        if payload.get("role") != "authenticated":
+            raise pyjwt.InvalidTokenError("Token role is not 'authenticated'")
+        return payload
 
     if not settings.supabase_jwt_secret:
         raise pyjwt.InvalidTokenError("No verification method available")
 
+    explicit_issuer = settings.supabase_jwt_issuer_explicit
+    required = ["exp", "sub", "aud"] + (["iss"] if explicit_issuer else [])
+    kwargs: dict = {
+        "algorithms": ["HS256"],
+        "audience": "authenticated",
+        "leeway": _JWT_LEEWAY_SECONDS,
+        "options": {"require": required},
+    }
+    if explicit_issuer:
+        kwargs["issuer"] = settings.supabase_jwt_issuer
+
     secret = settings.supabase_jwt_secret
     try:
-        return pyjwt.decode(
-            token,
-            secret,
-            algorithms=["HS256"],
-            audience="authenticated",
-        )
-    except pyjwt.InvalidTokenError:
-        raw = base64.b64decode(secret)
-        return pyjwt.decode(
-            token,
-            raw,
-            algorithms=["HS256"],
-            audience="authenticated",
-        )
+        return pyjwt.decode(token, secret, **kwargs)
+    except pyjwt.InvalidSignatureError:
+        # Supabase dashboards show the secret base64-encoded; accept either form.
+        return pyjwt.decode(token, base64.b64decode(secret), **kwargs)
 
 
 async def get_current_user_id(
@@ -90,7 +99,25 @@ async def get_current_user_id(
     """
     Validate Supabase JWT from Authorization: Bearer <token>.
     Set authenticated user id on request state; return 401 if missing or invalid.
+
+    The blocking work (JWKS fetch on a cold cache, signature check) runs in the
+    threadpool. The dependency itself stays ``async`` so that binding
+    ``user_id`` into structlog contextvars happens in the request's context
+    (a sync dependency runs in a copied context and the binding would be lost
+    for every later log line of the request).
     """
+    user_id, email = await run_in_threadpool(_authenticate, request, credentials)
+    request.state.user_id = user_id
+    request.state.user_email = email
+    structlog.contextvars.bind_contextvars(user_id=str(user_id))
+    logger.debug("auth_success", user_id=str(user_id))
+    return user_id
+
+
+def _authenticate(
+    request: Request, credentials: HTTPAuthorizationCredentials | None
+) -> tuple[UUID, str | None]:
+    """Blocking part of authentication. Raises 401 HTTPException on any failure."""
     settings = get_settings()
     if not settings.supabase_jwt_secret and not settings.supabase_url:
         logger.error("auth_failed", reason="no_jwt_verification_configured", error_category="auth")
@@ -115,14 +142,10 @@ async def get_current_user_id(
     try:
         user_id = UUID(sub)
     except (ValueError, TypeError):
-        logger.warning("auth_failed", reason="invalid_subject", sub=sub, error_category="auth")
+        logger.warning("auth_failed", reason="invalid_subject", error_category="auth")
         raise _auth_error("Invalid subject in token") from None
 
-    request.state.user_id = user_id
-    request.state.user_email = payload.get("email")
-    structlog.contextvars.bind_contextvars(user_id=str(user_id))
-    logger.debug("auth_success", user_id=str(user_id))
-    return user_id
+    return user_id, payload.get("email")
 
 
 async def get_current_user_email(request: Request) -> str | None:

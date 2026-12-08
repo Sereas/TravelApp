@@ -7,6 +7,7 @@ import type { ItineraryResponse, Trip } from "@/lib/api";
 import { TripGradient } from "@/components/trips/TripGradient";
 import { TripDateRangePicker } from "@/components/trips/TripDateRangePicker";
 import { Progress } from "@/components/ui/progress";
+import { getSelectedOption } from "@/lib/itinerary-derived";
 
 /** Stable no-op async fallback for optional edit callbacks. */
 const noopAsync = async () => {};
@@ -40,9 +41,11 @@ export function TripHeader({
   const nameCancelledRef = useRef(false);
 
   const totalDays = itinerary?.days.length ?? 0;
+  // Count the option the user actually sees for each day (same rule as the
+  // day rail), not "any option has stops".
   const plannedDays =
-    itinerary?.days.filter((day) =>
-      day.options.some((opt) => opt.locations.length > 0)
+    itinerary?.days.filter(
+      (day) => (getSelectedOption(day)?.locations.length ?? 0) > 0
     ).length ?? 0;
 
   return (
@@ -93,15 +96,17 @@ export function TripHeader({
           <div className="flex items-center gap-4">
             {totalDays > 0 && (
               <div className="hidden items-center gap-2.5 sm:flex">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Progress
+                <span className="text-xs font-semibold uppercase tracking-wider text-foreground/70">
+                  Days with stops
                 </span>
                 <Progress
                   value={Math.round((plannedDays / totalDays) * 100)}
+                  label="Days with stops"
+                  valueText={`${plannedDays} of ${totalDays}`}
                   className="h-1.5 w-24"
                 />
                 <span className="text-xs font-semibold tabular-nums text-primary">
-                  {plannedDays}/{totalDays} days
+                  {plannedDays} of {totalDays}
                 </span>
               </div>
             )}

@@ -51,6 +51,8 @@ def valid_jwt(monkeypatch):
     """Set SUPABASE_JWT_SECRET and return a JWT signed with it."""
     secret = "test-supabase-jwt-secret"
     monkeypatch.setenv("SUPABASE_JWT_SECRET", secret)
+    # Disable JWKS lookup (no network in unit tests); force the HS256 path.
+    monkeypatch.setenv("SUPABASE_URL", "")
     from backend.app.core.config import get_settings
 
     get_settings.cache_clear()

@@ -1,6 +1,88 @@
+const isProd = process.env.NODE_ENV === "production";
+
+/** Returns the origin ("scheme://host[:port]") of a URL string, or null. */
+function originOf(value) {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+}
+
+// Same default as src/lib/api/transport.ts.
+const API_ORIGIN =
+  originOf(process.env.NEXT_PUBLIC_API_URL) ?? "http://localhost:8000";
+// Auth (supabase-js) calls and public storage images. Omitted when unset.
+const SUPABASE_ORIGIN = originOf(process.env.NEXT_PUBLIC_SUPABASE_URL);
+// MapLibre basemap: style.json lives on basemaps.cartocdn.com; its sprite,
+// glyphs and vector tiles live on tiles.basemaps.cartocdn.com.
+const CARTO = [
+  "https://basemaps.cartocdn.com",
+  "https://*.basemaps.cartocdn.com",
+];
+
+const list = (...parts) => parts.flat().filter(Boolean).join(" ");
+
+// 'unsafe-inline' for scripts: the App Router emits inline bootstrap/RSC
+// payload scripts. Nonce-based CSP would force every page to render
+// dynamically (no static optimisation), so it is intentionally not used.
+// Dev additionally needs 'unsafe-eval' (React dev tooling / HMR) and ws:.
+const csp = [
+  "default-src 'self'",
+  `script-src ${list("'self'", "'unsafe-inline'", !isProd && "'unsafe-eval'")}`,
+  "style-src 'self' 'unsafe-inline'",
+  `img-src ${list("'self'", "data:", "blob:", SUPABASE_ORIGIN, CARTO)}`,
+  "font-src 'self' data:",
+  `connect-src ${list("'self'", API_ORIGIN, SUPABASE_ORIGIN, CARTO, !isProd && "ws:")}`,
+  "worker-src 'self' blob:",
+  "child-src blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  ...(isProd ? ["upgrade-insecure-requests"] : []),
+].join("; ");
+
+const baseHeaders = [
+  { key: "Content-Security-Policy", value: csp },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  {
+    key: "Permissions-Policy",
+    value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  },
+  // HSTS only in production: never pin localhost.
+  ...(isProd
+    ? [
+        {
+          key: "Strict-Transport-Security",
+          value: "max-age=63072000; includeSubDomains",
+        },
+      ]
+    : []),
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
+  productionBrowserSourceMaps: false,
+  async headers() {
+    return [
+      { source: "/:path*", headers: baseHeaders },
+      // Later rules override earlier ones for the same key. Share/invite tokens
+      // live in these paths, so never leak them through the Referer header.
+      {
+        source: "/shared/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      {
+        source: "/invite/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

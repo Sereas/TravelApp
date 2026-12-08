@@ -244,3 +244,87 @@ class TestBumpGoogleQuota:
         with pytest.raises(HTTPException) as exc_info:
             await bump_google_quota(sb, "user-123", "list_import", daily_cap=500)
         assert exc_info.value.status_code == 429
+
+
+# ===========================================================================
+# reserve_google_quota (contract C6) + routes / place_photo kill switches
+# ===========================================================================
+
+
+def _reserve_sb(outcome) -> MagicMock:
+    sb = MagicMock()
+    sb.rpc.return_value.execute.return_value = MagicMock(data=outcome)
+    return sb
+
+
+class TestReserveGoogleQuota:
+    def test_ok_calls_rpc_with_caps_and_amount(self, monkeypatch):
+        from backend.app.core import google_guard
+
+        monkeypatch.setattr(
+            google_guard,
+            "get_settings",
+            lambda: SimpleNamespace(google_daily_cap_routes=11, google_global_daily_cap_routes=222),
+        )
+        sb = _reserve_sb("ok")
+        google_guard.reserve_google_quota(sb, "u-1", "routes", 3)
+        sb.rpc.assert_called_once_with(
+            "reserve_google_usage",
+            {
+                "p_user_id": "u-1",
+                "p_endpoint": "routes",
+                "p_user_cap": 11,
+                "p_global_cap": 222,
+                "p_amount": 3,
+            },
+        )
+
+    def test_user_cap_raises_429_with_user_detail(self):
+        from backend.app.core.google_guard import reserve_google_quota
+
+        with pytest.raises(HTTPException) as exc:
+            reserve_google_quota(_reserve_sb("user_cap"), "u", "autocomplete")
+        assert exc.value.status_code == 429
+        assert "Daily Google API quota cap" in exc.value.detail
+
+    def test_global_cap_raises_429_with_project_detail(self):
+        from backend.app.core.google_guard import reserve_google_quota
+
+        with pytest.raises(HTTPException) as exc:
+            reserve_google_quota(_reserve_sb("global_cap"), "u", "autocomplete")
+        assert exc.value.status_code == 429
+        assert "Project-wide" in exc.value.detail
+
+    @pytest.mark.parametrize("bad", [None, False, "", "weird"])
+    def test_unknown_answer_fails_closed(self, bad):
+        from backend.app.core.google_guard import reserve_google_quota
+
+        with pytest.raises(HTTPException) as exc:
+            reserve_google_quota(_reserve_sb(bad), "u", "preview")
+        assert exc.value.status_code == 429
+
+    def test_rpc_error_propagates(self):
+        from backend.app.core.google_guard import reserve_google_quota
+
+        with pytest.raises(RuntimeError):
+            reserve_google_quota(_supabase_rpc_raises(RuntimeError("db down")), "u", "resolve")
+
+
+class TestNewEndpointKillSwitches:
+    @pytest.mark.parametrize("endpoint", ["routes", "place_photo"])
+    def test_master_switch_blocks(self, endpoint):
+        with pytest.raises(HTTPException) as exc:
+            ensure_google_allowed(_settings(google_apis_disabled=True), endpoint)
+        assert exc.value.status_code == 503
+
+    def test_routes_flag_blocks_only_routes(self):
+        s = SimpleNamespace(
+            google_apis_disabled=False,
+            google_autocomplete_disabled=False,
+            google_list_import_disabled=False,
+            google_routes_disabled=True,
+        )
+        with pytest.raises(HTTPException):
+            ensure_google_allowed(s, "routes")
+        ensure_google_allowed(s, "autocomplete")
+        ensure_google_allowed(s, "place_photo")

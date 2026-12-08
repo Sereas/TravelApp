@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Full-stack travel itinerary planning app ("shtabtravel") with multi-user collaboration. Backend is a FastAPI (Python 3.12+) REST API backed by Supabase (PostgreSQL). Frontend is Next.js 14 App Router + TypeScript deployed on Vercel.
+Full-stack travel itinerary planning app ("shtabtravel") with multi-user collaboration. Backend is a FastAPI (Python 3.12+) REST API backed by Supabase (PostgreSQL). Frontend is Next.js 16 App Router + TypeScript deployed on Vercel.
 
 ## Commands
 
@@ -63,8 +63,16 @@ docker-compose --profile dev up   # Dev with hot-reload
 - `GOOGLE_APIS_DISABLED` — master kill switch for all Google endpoints (default: false)
 - `GOOGLE_AUTOCOMPLETE_DISABLED` — blocks autocomplete + resolve endpoints (default: false)
 - `GOOGLE_LIST_IMPORT_DISABLED` — blocks Google Maps list import (default: false)
-- `GOOGLE_DAILY_CAP_AUTOCOMPLETE` (2000), `GOOGLE_DAILY_CAP_RESOLVE` (200), `GOOGLE_DAILY_CAP_PREVIEW` (200), `GOOGLE_DAILY_CAP_LIST_IMPORT` (500) — per-user daily quotas
-- `CORS_ALLOWED_ORIGINS` — comma-separated list (defaults include `localhost:3000` and `shtabtravel.vercel.app`)
+- `GOOGLE_ROUTES_DISABLED` — blocks Google Routes calls (default: false)
+- `GOOGLE_DAILY_CAP_AUTOCOMPLETE` (2000), `GOOGLE_DAILY_CAP_RESOLVE` (200), `GOOGLE_DAILY_CAP_PREVIEW` (200), `GOOGLE_DAILY_CAP_LIST_IMPORT` (500), `GOOGLE_DAILY_CAP_ROUTES` (300), `GOOGLE_DAILY_CAP_PLACE_PHOTO` (500) — per-user daily quotas
+- `GOOGLE_GLOBAL_DAILY_CAP_*` — project-wide daily caps per endpoint; quota is reserved *before* each Google call (`reserve_google_usage` RPC)
+- `APP_ENV` — `development` (default) or `production`; production disables `/docs` + `/openapi.json` and refuses to start with HS256 auth
+- `AUTH_MODE` — `jwks` (default when `SUPABASE_URL` is set; required in production) or `hs256` (local/tests only)
+- `SUPABASE_JWT_ISSUER` — optional override of the expected JWT issuer (default `<SUPABASE_URL>/auth/v1`)
+- `CORS_ALLOWED_ORIGINS` — comma-separated list; in production an empty value falls back to the `FRONTEND_BASE_URL` origin only, and `*` refuses to start
+- `RATE_LIMIT_STORAGE_URI` — slowapi storage (default `memory://`; use `redis://…` when running more than one instance)
+- `FORWARDED_ALLOW_IPS` — (Docker/uvicorn) proxy IPs/CIDRs trusted for `X-Forwarded-For`, so rate limits key on the real client IP (default `127.0.0.1`)
+- `DB_TIMEOUT_SECONDS` (10), `DB_STORAGE_TIMEOUT_SECONDS` (30), `THREADPOOL_SIZE` (40), `SCRAPER_MAX_CONCURRENCY` (1), `SCRAPER_TIMEOUT_SECONDS` (90), `LIST_IMPORT_MAX_ITEMS` (100)
 - `LOG_LEVEL`, `LOG_FORMAT` — structlog config (`INFO`/`json` defaults)
 - `FRONTEND_BASE_URL` — used for share/invite link generation (default: `https://shtabtravel.vercel.app`)
 
@@ -134,11 +142,14 @@ Key Supabase RPCs called from Python:
 - **Trip lifecycle:** `create_trip_with_owner(...)` — atomic trip + owner membership; `list_user_trips(p_user_id)` — trips with role
 - **Invitations:** `get_invite_preview(p_token_hash)` — public preview; `accept_invitation(p_token_hash, p_user_id, p_user_email)` — join trip
 - **Sharing:** `get_shared_trip_data(p_share_token)` — public share data without auth
-- **Itinerary days:** `reorder_trip_days(p_trip_id, p_day_ids)`, `reorder_days_by_date(p_trip_id)`, `update_day_with_option_check(...)`, `delete_empty_dateless_days(p_trip_id)`
+- **Members:** `remove_trip_member(p_trip_id, p_user_id, p_member_id)` — removes a member and revokes the trip's active invite links in one transaction
+- **Trip dates:** `change_trip_dates(...)` — atomic date change behind `POST /trips/{id}/dates` (rejects stale writes)
+- **Itinerary days:** `reorder_trip_days(p_trip_id, p_day_ids)`, `reorder_days_by_date(p_trip_id)`, `update_day_with_option_check(...)`, `delete_empty_dateless_days(p_trip_id)`, `create_day_with_main_option(...)`, `generate_trip_days(...)`
+- **Itinerary tree:** `get_itinerary_tree(p_trip_id, p_user_id)` — membership checked inside; `move_option_to_day(...)`, `remove_location_from_option(...)`, `delete_location_cascade(...)`
 - **Itinerary options:** `update_option_with_conflict_check(...)`
-- **Bookings:** `upsert_location_booking(...)` — atomic booking create/update
-- **Route caching:** `batch_upsert_segment_cache(p_segments_json)`, `persist_route_segments(p_route_id, p_segments_json)`
-- **Cost control:** `bump_google_usage(p_user_id, p_endpoint, p_daily_cap)` — atomic daily quota check
+- **Bookings:** `upsert_location_booking(p_user_id, p_location_id, p_trip_id, ...)`, `clear_location_booking(p_user_id, p_trip_id, p_location_id)` — membership checked inside
+- **Route caching:** `batch_upsert_segment_cache(p_segments_json)`, `persist_route_segments(p_route_id, p_segments_json, ..., p_expected_revision)` — compare-and-set on the route's revision, so a slow calculation can't overwrite a newer route
+- **Cost control:** `reserve_google_usage(...)` — reserves quota before the Google call; returns `ok` / `user_cap` / `global_cap`; `bump_google_usage(p_user_id, p_endpoint, p_daily_cap)` — legacy per-user check
 
 ### Itinerary Data Model (hierarchical)
 
@@ -192,8 +203,8 @@ Route metrics are computed lazily: segments are only calculated when the user vi
 - **`lib/itinerary-derived.ts`** — Computed itinerary state helpers
 - **`lib/itinerary-mutations.ts`** — Immutable state mutation builders for tree updates
 - **`lib/image-crop.ts`** — Image cropping utilities (user photo uploads)
-- **`middleware.ts`** — Skips Supabase refresh for `/shared/*` and `/invite/*` paths; delegates auth to `updateSession()`
-- **`lib/supabase/`** — Three Supabase client factories: `client.ts` (browser), `server.ts` (Server Components), `middleware.ts` (middleware with public path config)
+- **`proxy.ts`** — Next.js 16 proxy (formerly `middleware.ts`); skips Supabase refresh for `/shared/*` and `/invite/*` paths; delegates auth to `updateSession()`
+- **`lib/supabase/`** — Three Supabase client factories: `client.ts` (browser), `server.ts` (Server Components), `middleware.ts` (`updateSession()` used by `proxy.ts`, with public path config)
 - **`lib/location-constants.ts`** — Category definitions with colors, icons, gradients; `REQUIRES_BOOKING_OPTIONS`; `CATEGORY_META` styling metadata
 - **`lib/read-only-context.ts`** — React context for read-only mode (shared trips)
 
@@ -209,7 +220,7 @@ Route metrics are computed lazily: segments are only calculated when the user vi
 
 #### Key Dependencies
 
-- **Framework:** Next.js 14.2, React 18.3, TypeScript 5.6
+- **Framework:** Next.js 16.5, React 19.3, TypeScript 5.6
 - **UI:** Radix UI, Tailwind CSS 3.4, lucide-react icons, class-variance-authority
 - **Maps:** MapLibre GL 4.3 (open-source)
 - **Auth/DB:** @supabase/ssr 0.8, @supabase/supabase-js 2.97
@@ -222,7 +233,7 @@ Route metrics are computed lazily: segments are only calculated when the user vi
 
 1. User logs in via Supabase Auth (email/password) on `/login`.
 2. Auth callback at `/auth/callback` sets session cookies via `@supabase/ssr`.
-3. Next.js middleware refreshes session on every request (skips `/shared/*` and `/invite/*`).
+3. Next.js proxy (`src/proxy.ts`) refreshes session on every request (skips `/shared/*` and `/invite/*`).
 4. Frontend reads session -> gets `access_token` -> sends as `Bearer` to backend.
 5. Backend validates JWT via Supabase JWKS (ES256), falls back to HS256 secret for local dev.
 6. Access control uses role-based membership (`owner`/`editor`) via `verify_member_access` RPC, wrapped in `_ensure_resource_chain()`.
@@ -298,6 +309,7 @@ These rules are non-negotiable for every new endpoint or DB interaction.
 2. **Use `_ensure_resource_chain` for all access verification.**
    Never call individual membership/ownership checks separately.
    Use the single helper that resolves membership + resource chain in one DB round-trip via `verify_member_access` RPC.
+   *Exception:* write RPCs that take `p_user_id` (bookings, `change_trip_dates`, day creation/generation, `remove_trip_member`, `get_itinerary_tree`) check membership **inside** the RPC with `verify_member_access`, so access and write happen in one round-trip and one transaction. Never add an RPC that trusts a caller-supplied id without such a check.
 
 3. **Multi-table writes must be atomic.**
    Any endpoint that writes to more than one table must do so inside a PL/pgSQL RPC (transaction boundary).
@@ -309,6 +321,9 @@ These rules are non-negotiable for every new endpoint or DB interaction.
 5. **All new read RPCs must be marked `STABLE`.**
 
 6. **No `SELECT *`.** Every query must list explicit columns.
+
+7. **The database is reachable only by the backend's service-role key.**
+   Every migration that creates a function must `REVOKE … FROM PUBLIC, anon, authenticated`, `GRANT EXECUTE … TO service_role`, pin `SET search_path`, and not be `SECURITY DEFINER`; `backend/tests/test_migration_grants_lint.py` enforces this. New tables must also have their grants revoked from `anon`/`authenticated`.
 
 ### Per-Endpoint Checklist (Required Before Writing Any New Endpoint)
 
@@ -360,7 +375,7 @@ You DO:
 
 | Teammate | Role | Specialty |
 |----------|------|-----------|
-| `architect` | System Designer | Feature design, trade-offs, ADRs. Knows FastAPI + Next.js 14 + Supabase stack, itinerary data hierarchy, and membership model. |
+| `architect` | System Designer | Feature design, trade-offs, ADRs. Knows FastAPI + Next.js 16 + Supabase stack, itinerary data hierarchy, and membership model. |
 | `planner` | Implementation Planner | Breaks complex features into phased plans with file paths and edge cases. |
 | `code-reviewer` | Quality Guardian | Pre-commit review. Enforces DB perf rules, N+1 checks, React/Next.js patterns, Pydantic models. |
 | `database-reviewer` | DB & Schema Expert | SQL/schema review against project non-negotiables. Live `EXPLAIN ANALYZE` and index inspection via Supabase MCP. |

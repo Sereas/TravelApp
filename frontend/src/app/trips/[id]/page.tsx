@@ -19,14 +19,18 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   api,
+  ApiError,
   type Trip,
   type Location,
   type TripMember,
   type ImageCropData,
   type UpsertBookingBody,
+  type BookingSummary,
+  type ChangeTripDatesBody,
+  type ItineraryDay,
+  type ItineraryResponse,
 } from "@/lib/api";
 import type { BookingUpsertPayload } from "@/components/itinerary/BookingDetailsSection";
-import { type TripUpdatePayload } from "@/components/trips/EditTripForm";
 import {
   DateChangeDialog,
   type DateChangeResult,
@@ -42,6 +46,66 @@ import { useItineraryState } from "@/features/itinerary/useItineraryState";
 import { TripView, type AddingLocationMode } from "@/features/trip-view";
 import { usePinHighlight } from "@/features/trip-view/usePinHighlight";
 
+/** The dates the user is trying to move the trip to (and came from). */
+interface DateChangeTarget {
+  expectedStart: string | null;
+  expectedEnd: string | null;
+  newStart: string;
+  newEnd: string;
+}
+
+/** Open date-change dialog: target dates + the non-empty days to decide on. */
+interface DateChangeState extends DateChangeTarget {
+  days: ItineraryDay[];
+}
+
+interface PageNotice {
+  lead: string;
+  message: string;
+}
+
+const DATES_CHANGED_ELSEWHERE: PageNotice = {
+  lead: "Trip dates not saved.",
+  message: "These dates were changed elsewhere — review and try again.",
+};
+const ITINERARY_CHANGED_ELSEWHERE: PageNotice = {
+  lead: "Trip dates not saved.",
+  message:
+    "The affected days were changed elsewhere — review the itinerary and try again.",
+};
+
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+function errorCode(err: unknown): string | undefined {
+  return err instanceof ApiError ? err.code : undefined;
+}
+
+function findDays(
+  itinerary: ItineraryResponse | null,
+  ids: string[]
+): ItineraryDay[] {
+  if (!itinerary) return [];
+  const wanted = new Set(ids);
+  return itinerary.days.filter((d) => wanted.has(d.id));
+}
+
+/** The booking summary currently embedded for a location in the tree. */
+function findBookingSummary(
+  itinerary: ItineraryResponse | null,
+  locationId: string
+): BookingSummary | null | undefined {
+  for (const day of itinerary?.days ?? []) {
+    for (const option of day.options) {
+      for (const ol of option.locations) {
+        if (ol.location_id === locationId) return ol.location.booking;
+      }
+    }
+  }
+  return undefined;
+}
+
 export default function TripDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -53,13 +117,10 @@ export default function TripDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [tripMembers, setTripMembers] = useState<TripMember[]>([]);
 
-  const [dateChangeDialog, setDateChangeDialog] = useState<{
-    payload: TripUpdatePayload;
-    oldStart: string;
-    oldEnd: string;
-    resolve: (trip: Trip) => void;
-    reject: (err: Error) => void;
-  } | null>(null);
+  const [dateChange, setDateChange] = useState<DateChangeState | null>(null);
+  // Dismissible, in-place failure message. Keeps the trip view on screen —
+  // the full-page error state is only for the initial load.
+  const [notice, setNotice] = useState<PageNotice | null>(null);
   const [addingLocation, setAddingLocation] =
     useState<AddingLocationMode | null>(null);
   const [editingLocationId, setEditingLocationId] = useState<string | null>(
@@ -93,7 +154,6 @@ export default function TripDetailPage() {
   const {
     itinerary,
     fetchItinerary,
-    getOrphanedDays,
     handleScheduleLocationToDay,
     syncLocationSummary,
   } = itineraryState;
@@ -167,118 +227,154 @@ export default function TripDetailPage() {
     try {
       const updated = await api.trips.update(tripId, { name });
       setTrip(updated);
-    } catch {
+    } catch (err) {
       setTrip(prev);
+      setNotice({
+        lead: "Trip name not saved.",
+        message: errorMessage(err, "Please try again."),
+      });
+    }
+  }
+
+  /** Put the header back to the dates the server last confirmed. */
+  function revertHeaderDates(target: DateChangeTarget) {
+    setTrip((t) =>
+      t
+        ? {
+            ...t,
+            start_date: target.expectedStart,
+            end_date: target.expectedEnd,
+          }
+        : t
+    );
+  }
+
+  /** Someone else changed the trip/itinerary: reload both, reset, explain. */
+  async function resyncAfterDatesConflict(
+    target: DateChangeTarget,
+    code: string
+  ) {
+    setDateChange(null);
+    try {
+      const fresh = await api.trips.get(tripId);
+      setTrip(fresh);
+    } catch {
+      revertHeaderDates(target);
+    }
+    void fetchItinerary().catch(() => {
+      /* stale tree is replaced on the next successful fetch */
+    });
+    setNotice(
+      code === "TRIP_DATES_CONFLICT"
+        ? DATES_CHANGED_ELSEWHERE
+        : ITINERARY_CHANGED_ELSEWHERE
+    );
+  }
+
+  /**
+   * The ONE write behind a date change (POST /trips/{id}/dates). Outcomes:
+   *   - success: adopt the server's trip, close the dialog, refetch the tree
+   *   - 409 RECONCILE_REQUIRED: open the dialog for the listed days, resolve
+   *   - 409 TRIP_DATES_CONFLICT / RECONCILE_STALE: resync + message, resolve
+   *   - anything else: throw (first attempt reverts + shows a notice; the
+   *     dialog shows the error inline and stays open for a retry)
+   */
+  async function commitDates(
+    target: DateChangeTarget,
+    reconcile: ChangeTripDatesBody["reconcile"],
+    extra: Partial<ChangeTripDatesBody> = {}
+  ): Promise<void> {
+    try {
+      const res = await api.trips.changeDates(tripId, {
+        expected_start_date: target.expectedStart,
+        expected_end_date: target.expectedEnd,
+        start_date: target.newStart,
+        end_date: target.newEnd,
+        reconcile,
+        generate_missing_days: false,
+        ...extra,
+      });
+      if (!mountedRef.current) return;
+      setTrip((prev) => ({
+        ...prev,
+        ...res.trip,
+        role: res.trip.role ?? prev?.role,
+      }));
+      setDateChange(null);
+      void fetchItinerary().catch(() => {
+        /* the dates are saved; the tree refreshes on next interaction */
+      });
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const code = errorCode(err);
+      if (code === "RECONCILE_REQUIRED") {
+        const detail = (err as ApiError).detail as {
+          non_empty_day_ids?: string[];
+        };
+        const ids = detail.non_empty_day_ids ?? [];
+        let days = findDays(itinerary, ids);
+        if (days.length < ids.length) {
+          // Unknown locally (another tab added it): load the fresh tree.
+          try {
+            days = findDays(await api.itinerary.get(tripId), ids);
+            void fetchItinerary().catch(() => {});
+          } catch {
+            /* fall through to the resync below */
+          }
+        }
+        if (days.length === 0) {
+          await resyncAfterDatesConflict(target, "RECONCILE_STALE");
+          return;
+        }
+        setDateChange({ ...target, days });
+        return;
+      }
+      if (code === "TRIP_DATES_CONFLICT" || code === "RECONCILE_STALE") {
+        await resyncAfterDatesConflict(target, code);
+        return;
+      }
+      throw err;
     }
   }
 
   async function handleDateRangeSave(newStart: string, newEnd: string) {
     if (!trip) return;
-    const prev = { ...trip };
-    setTrip({ ...trip, start_date: newStart, end_date: newEnd });
-
-    const payload: TripUpdatePayload = {
-      name: trip.name,
-      start_date: newStart,
-      end_date: newEnd,
+    const target: DateChangeTarget = {
+      expectedStart: trip.start_date,
+      expectedEnd: trip.end_date,
+      newStart,
+      newEnd,
     };
-
+    setTrip({ ...trip, start_date: newStart, end_date: newEnd });
     try {
-      const updated = await handleBeforeTripSave(
-        payload,
-        prev.start_date,
-        prev.end_date
-      );
-      setTrip(updated);
-      fetchItinerary();
-    } catch {
-      setTrip(prev);
-    }
-  }
-
-  /**
-   * Called by EditTripForm before saving when dates change.
-   * If reconciliation is needed, shows the dialog and returns a promise
-   * that resolves when the user picks an action and the save completes.
-   */
-  async function handleBeforeTripSave(
-    payload: TripUpdatePayload,
-    originalStart?: string | null,
-    originalEnd?: string | null
-  ): Promise<Trip> {
-    const hasNewDates = payload.start_date && payload.end_date;
-
-    // If no new dates or no itinerary, just save directly
-    if (!hasNewDates || !itinerary || itinerary.days.length === 0) {
-      return api.trips.update(tripId, payload);
-    }
-
-    const orphaned = getOrphanedDays(payload.start_date!, payload.end_date!);
-
-    // No days affected — save directly
-    if (orphaned.length === 0) {
-      return api.trips.update(tripId, payload);
-    }
-
-    // If ALL orphaned days are empty (no locations), silently delete them
-    const allEmpty = orphaned.every(
-      (day) => !day.options.some((opt) => opt.locations.length > 0)
-    );
-    if (allEmpty) {
-      await api.itinerary.reconcileDays(tripId, {
-        action: "delete",
-        day_ids: orphaned.map((d) => d.id),
+      await commitDates(target, "auto");
+    } catch (err) {
+      revertHeaderDates(target);
+      setNotice({
+        lead: "Trip dates not saved.",
+        message: errorMessage(err, "Please try again."),
       });
-      return api.trips.update(tripId, payload);
     }
-
-    // Some days have content — show reconciliation dialog
-    const oldStart = originalStart ?? payload.start_date!;
-    const oldEnd = originalEnd ?? payload.end_date!;
-    return new Promise<Trip>((resolve, reject) => {
-      setDateChangeDialog({ payload, oldStart, oldEnd, resolve, reject });
-    });
   }
 
   async function handleDateChangeConfirm(result: DateChangeResult) {
-    if (!dateChangeDialog) return;
-    const { payload, resolve, reject } = dateChangeDialog;
-
-    try {
-      if (result.action === "per_day") {
-        // Per-day decisions: delete some, keep (clear dates on) others
-        if (result.deleteDayIds && result.deleteDayIds.length > 0) {
-          await api.itinerary.reconcileDays(tripId, {
-            action: "delete",
-            day_ids: result.deleteDayIds,
-          });
-        }
-        if (result.keepDayIds && result.keepDayIds.length > 0) {
-          await api.itinerary.reconcileDays(tripId, {
-            action: "clear_dates",
-            day_ids: result.keepDayIds,
-          });
-        }
-      } else {
-        // Bulk action (shift, clear_dates, delete)
-        await api.itinerary.reconcileDays(tripId, {
-          action: result.action,
-          offset_days: result.offsetDays,
-          day_ids: result.dayIds,
-        });
-      }
-
-      // Save the trip dates
-      const updated = await api.trips.update(tripId, payload);
-
-      setDateChangeDialog(null);
-      resolve(updated);
-    } catch (err) {
-      reject(
-        err instanceof Error ? err : new Error("Failed to reconcile days")
-      );
-      throw err; // re-throw so the dialog stays open
+    if (!dateChange) return;
+    // Errors propagate to DateChangeDialog, which shows them and stays open.
+    if (result.action === "shift") {
+      await commitDates(dateChange, "shift", {
+        offset_days: result.offsetDays,
+      });
+    } else {
+      await commitDates(dateChange, "per_day", {
+        delete_day_ids: result.deleteDayIds,
+        keep_day_ids: result.keepDayIds,
+      });
     }
+  }
+
+  function handleDateChangeCancel() {
+    if (dateChange) revertHeaderDates(dateChange);
+    setDateChange(null);
   }
 
   async function handlePhotoUpload(
@@ -398,9 +494,11 @@ export default function TripDetailPage() {
       setLocations((prev) => prev.filter((loc) => loc.id !== locationId));
       fetchItinerary(); // Itinerary embeds LocationSummary; refetch so removed location is updated.
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to delete location"
-      );
+      // Keep the trip on screen; surface the failure in place.
+      setNotice({
+        lead: "Location not deleted.",
+        message: errorMessage(err, "Failed to delete location"),
+      });
     }
   }
 
@@ -440,6 +538,7 @@ export default function TripDetailPage() {
   async function handleBookingToggle(locationId: string, newStatus: string) {
     const prev = locations.find((l) => l.id === locationId);
     const previousStatus = prev?.requires_booking ?? "no";
+    const previousBooking = findBookingSummary(itinerary, locationId);
     // Optimistic update — badge switches instantly
     syncLocationSummary(locationId, () => ({ requires_booking: newStatus }));
     try {
@@ -484,11 +583,10 @@ export default function TripDetailPage() {
           },
         }));
       } else {
-        // "no" — delete the booking record; RPC atomically resets
-        // requires_booking to 'no', so no second call needed.
-        await api.bookings.delete(tripId, locationId).catch(() => {
-          // Booking may not exist yet — that's fine
-        });
+        // "no" — the DELETE is idempotent (204 even if no booking row
+        // existed) and resets requires_booking atomically, so any rejection
+        // is a real failure and falls through to the rollback below.
+        await api.bookings.delete(tripId, locationId);
         syncLocationSummary(locationId, () => ({
           requires_booking: "no",
           booking: undefined,
@@ -500,12 +598,14 @@ export default function TripDetailPage() {
           loc.id === locationId ? { ...loc, requires_booking: newStatus } : loc
         )
       );
-    } catch {
-      // Rollback optimistic patch
+    } catch (err) {
+      // Roll back BOTH the status and the booking summary, then surface the
+      // server's reason to the row.
       syncLocationSummary(locationId, () => ({
         requires_booking: previousStatus,
+        booking: previousBooking,
       }));
-      throw new Error("Failed to update booking status");
+      throw new Error(errorMessage(err, "Failed to update booking status"));
     }
   }
 
@@ -574,6 +674,24 @@ export default function TripDetailPage() {
 
   return (
     <>
+      {notice && (
+        <div
+          role="alert"
+          className="mb-4 flex items-start justify-between gap-3 rounded-md border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <p>
+            <span className="font-medium">{notice.lead}</span>{" "}
+            <span>{notice.message}</span>
+          </p>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="shrink-0 font-medium underline underline-offset-4 hover:no-underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       <TripView
         trip={trip}
         tripId={tripId}
@@ -642,23 +760,20 @@ export default function TripDetailPage() {
         userRole={trip.role}
       />
 
-      {dateChangeDialog &&
+      {dateChange &&
         (() => {
-          const { payload, oldStart, oldEnd } = dateChangeDialog;
-          const newStart = payload.start_date!;
-          const newEnd = payload.end_date!;
-          const orphaned = getOrphanedDays(newStart, newEnd);
+          const { expectedStart, expectedEnd, newStart, newEnd } = dateChange;
 
-          // Compute offset and whether shift is viable
-          const hasOldDates = !!(oldStart && oldEnd);
-          const offsetMs = hasOldDates
-            ? new Date(newStart + "T00:00:00").getTime() -
-              new Date(oldStart + "T00:00:00").getTime()
+          // Shift is viable when the trip had dates before and every dated
+          // day, after shifting, still falls inside the new range.
+          const hasOldDates = !!(expectedStart && expectedEnd);
+          const offsetDays = hasOldDates
+            ? Math.round(
+                (new Date(newStart + "T00:00:00").getTime() -
+                  new Date(expectedStart + "T00:00:00").getTime()) /
+                  86400000
+              )
             : 0;
-          const offsetDays = Math.round(offsetMs / 86400000);
-
-          // Shift is viable when old dates existed and every dated day,
-          // after shifting, falls in the new range
           const canShift =
             hasOldDates &&
             offsetDays !== 0 &&
@@ -674,15 +789,13 @@ export default function TripDetailPage() {
 
           return (
             <DateChangeDialog
+              key={dateChange.days.map((d) => d.id).join(",")}
               open
-              onClose={() => {
-                dateChangeDialog.reject(new Error("Cancelled"));
-                setDateChangeDialog(null);
-              }}
+              onClose={handleDateChangeCancel}
               onConfirm={handleDateChangeConfirm}
-              orphanedDays={orphaned}
-              oldStart={oldStart}
-              oldEnd={oldEnd}
+              orphanedDays={dateChange.days}
+              oldStart={expectedStart}
+              oldEnd={expectedEnd}
               newStart={newStart}
               newEnd={newEnd}
               canShift={canShift}

@@ -4,8 +4,10 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.clients.google_routes import GoogleRoutesClient
+from backend.app.core.db_errors import db_error_code, guard_violation_http_error
 from backend.app.core.rate_limit import limiter
 from backend.app.db.supabase import get_supabase_client
 from backend.app.dependencies import get_current_user_id, get_google_routes_client
@@ -24,6 +26,18 @@ from backend.app.services.route_calculation import (
 logger: structlog.stdlib.BoundLogger = structlog.get_logger("itinerary_routes")
 
 router = APIRouter(prefix="/trips", tags=["itinerary-routes"])
+
+
+def _route_guard_error(exc: Exception) -> HTTPException | None:
+    """Generic 422 for a DB cross-trip guard hit while writing route stops."""
+    guard_error = guard_violation_http_error(
+        exc,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail="One or more option_location_ids do not belong to this option",
+    )
+    if guard_error is not None:
+        logger.warning("route_stops_guard_violation", error_code=db_error_code(exc))
+    return guard_error
 
 
 def _route_status_from_totals(duration_seconds: int | None, distance_meters: int | None) -> str:
@@ -57,7 +71,7 @@ def _rpc_row_to_response(row: dict) -> RouteResponse:
     "/{trip_id}/days/{day_id}/options/{option_id}/routes",
     response_model=list[RouteResponse],
 )
-async def list_option_routes(
+def list_option_routes(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,
@@ -90,7 +104,7 @@ async def list_option_routes(
     response_model=RouteResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def create_route(
+def create_route(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,
@@ -104,6 +118,7 @@ async def create_route(
     Uses create_route_with_stops RPC.
     """
     _ensure_resource_chain(supabase, trip_id, user_id, day_id=day_id, option_id=option_id)
+    stop_ids = [str(i) for i in body.option_location_ids]
     try:
         result = supabase.rpc(
             "create_route_with_stops",
@@ -111,15 +126,18 @@ async def create_route(
                 "p_option_id": str(option_id),
                 "p_transport_mode": body.transport_mode,
                 "p_label": body.label,
-                "p_option_location_ids": body.option_location_ids,
+                "p_option_location_ids": stop_ids,
             },
         ).execute()
     except Exception as e:
         if "INVALID_OPTION_LOCATION_IDS" in str(e):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="One or more option_location_ids do not belong to this option",
             ) from None
+        guard_error = _route_guard_error(e)
+        if guard_error is not None:
+            raise guard_error from None
         raise
     if not result.data:
         logger.error(
@@ -134,7 +152,7 @@ async def create_route(
             detail="Failed to create route; please try again",
         )
     row = result.data if isinstance(result.data, dict) else result.data[0]
-    row["option_location_ids"] = body.option_location_ids
+    row["option_location_ids"] = stop_ids
     # New route has no segments yet; metrics when client calls get with segments or recalculate
     row["route_status"] = "pending"
     logger.info(
@@ -168,16 +186,20 @@ async def get_route(
     """
     Get one route by id. If include_segments=true, returns segment data and geometry for MapLibre.
     """
-    _ensure_resource_chain(supabase, trip_id, user_id, day_id=day_id, option_id=option_id)
-    existing = (
-        supabase.table("option_routes")
-        .select(
-            "route_id, option_id, label, transport_mode, duration_seconds, "
-            "distance_meters, sort_order"
+    await run_in_threadpool(
+        _ensure_resource_chain, supabase, trip_id, user_id, day_id=day_id, option_id=option_id
+    )
+    existing = await run_in_threadpool(
+        lambda: (
+            supabase.table("option_routes")
+            .select(
+                "route_id, option_id, label, transport_mode, duration_seconds, "
+                "distance_meters, sort_order"
+            )
+            .eq("route_id", str(route_id))
+            .eq("option_id", str(option_id))
+            .execute()
         )
-        .eq("route_id", str(route_id))
-        .eq("option_id", str(option_id))
-        .execute()
     )
     if not existing.data or len(existing.data) == 0:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Route not found")
@@ -190,6 +212,7 @@ async def get_route(
                 transport_mode=None,
                 force_refresh=False,
                 google_routes_client=routes_client,
+                user_id=user_id,
             )
         except LookupError:
             raise HTTPException(
@@ -202,12 +225,14 @@ async def get_route(
                 detail="Route calculation failed",
             ) from e
         return with_segments
-    stops = (
-        supabase.table("route_stops")
-        .select("option_location_id, stop_order")
-        .eq("route_id", str(route_id))
-        .order("stop_order")
-        .execute()
+    stops = await run_in_threadpool(
+        lambda: (
+            supabase.table("route_stops")
+            .select("option_location_id, stop_order")
+            .eq("route_id", str(route_id))
+            .order("stop_order")
+            .execute()
+        )
     )
     stops_sorted = sorted((stops.data or []), key=lambda r: r["stop_order"])
     ol_ids = [str(s["option_location_id"]) for s in stops_sorted]
@@ -231,7 +256,7 @@ async def get_route(
     "/{trip_id}/days/{day_id}/options/{option_id}/routes/{route_id}",
     response_model=RouteResponse,
 )
-async def update_route(
+def update_route(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,
@@ -247,10 +272,13 @@ async def update_route(
     """
     if body.transport_mode is None and body.label is None and body.option_location_ids is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one of transport_mode, label, or option_location_ids is required",
         )
     _ensure_resource_chain(supabase, trip_id, user_id, day_id=day_id, option_id=option_id)
+    stop_ids = (
+        [str(i) for i in body.option_location_ids] if body.option_location_ids is not None else None
+    )
     try:
         result = supabase.rpc(
             "update_route_with_stops",
@@ -259,7 +287,7 @@ async def update_route(
                 "p_option_id": str(option_id),
                 "p_transport_mode": body.transport_mode,
                 "p_label": body.label,
-                "p_option_location_ids": body.option_location_ids,
+                "p_option_location_ids": stop_ids,
             },
         ).execute()
     except Exception as e:
@@ -270,14 +298,17 @@ async def update_route(
             ) from None
         if "INVALID_OPTION_LOCATION_IDS" in err_msg:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="One or more option_location_ids do not belong to this option",
             ) from None
+        guard_error = _route_guard_error(e)
+        if guard_error is not None:
+            raise guard_error from None
         raise
     if not result.data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Route not found")
     row = result.data if isinstance(result.data, dict) else result.data[0]
-    row["option_location_ids"] = body.option_location_ids or []
+    row["option_location_ids"] = stop_ids or []
     # If stops changed, status is pending; otherwise preserve
     if body.option_location_ids is not None:
         row["route_status"] = "pending"
@@ -327,13 +358,17 @@ async def recalculate_route_endpoint(
     Refresh route segments (retry-on-view). Recomputes only segments eligible for retry
     unless force_refresh=true. No automated retries; only when user views or calls this.
     """
-    _ensure_resource_chain(supabase, trip_id, user_id, day_id=day_id, option_id=option_id)
-    existing = (
-        supabase.table("option_routes")
-        .select("route_id, transport_mode")
-        .eq("route_id", str(route_id))
-        .eq("option_id", str(option_id))
-        .execute()
+    await run_in_threadpool(
+        _ensure_resource_chain, supabase, trip_id, user_id, day_id=day_id, option_id=option_id
+    )
+    existing = await run_in_threadpool(
+        lambda: (
+            supabase.table("option_routes")
+            .select("route_id, transport_mode")
+            .eq("route_id", str(route_id))
+            .eq("option_id", str(option_id))
+            .execute()
+        )
     )
     if not existing.data or len(existing.data) == 0:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Route not found")
@@ -348,6 +383,7 @@ async def recalculate_route_endpoint(
             transport_mode=transport_mode,
             force_refresh=force_refresh,
             google_routes_client=routes_client,
+            user_id=user_id,
         )
     except LookupError:
         raise HTTPException(
@@ -366,7 +402,7 @@ async def recalculate_route_endpoint(
     "/{trip_id}/days/{day_id}/options/{option_id}/routes/{route_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_route(
+def delete_route(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,

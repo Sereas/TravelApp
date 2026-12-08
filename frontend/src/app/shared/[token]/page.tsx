@@ -5,7 +5,7 @@
  *
  * Thin wrapper around the shared `<TripView>` component. This route:
  *   - Fetches `SharedTripData` from the public endpoint (rate-limited by IP)
- *   - Adapts `SharedLocationSummary[]` → `Location[]` (filling missing fields
+ *   - Adapts `PublicLocation[]` → `Location[]` (filling missing fields
  *     with null — PII like `added_by_email` is intentionally not in the
  *     public shape)
  *   - Builds a lightweight `ReadOnlyItineraryState` from the returned
@@ -29,7 +29,9 @@ import {
   type ItineraryOption,
   type ItineraryResponse,
   type Location,
-  type SharedLocationSummary,
+  type LocationSummary,
+  type PublicLocation,
+  type SharedItinerary,
   type SharedTripData,
   type Trip,
 } from "@/lib/api";
@@ -46,18 +48,73 @@ import {
 } from "@/lib/itinerary-derived";
 
 /**
- * Adapt the narrow public location summary to the full `Location` shape
- * expected by `TripView`. PII fields stay null — this is the security
- * boundary; don't widen the public endpoint to fix a render concern.
+ * Client-side allowlist for a public location (contract C1). Every field is
+ * copied explicitly, so nothing unexpected the API might send (booking
+ * objects, confirmation codes, emails, ...) can flow into component props.
+ * `requires_booking` is forced to "no": the public view never shows booking
+ * UI. Missing keys are treated as null.
  */
-function toLocations(shared: SharedLocationSummary[]): Location[] {
-  return shared.map((s) => ({
-    ...s,
-    google_place_id: null,
-    added_by_user_id: null,
-    added_by_email: null,
-    created_at: null,
-  }));
+function toLocationSummary(s: PublicLocation): LocationSummary {
+  return {
+    id: s.id,
+    name: s.name,
+    city: s.city ?? null,
+    address: s.address ?? null,
+    google_link: s.google_link ?? null,
+    category: s.category ?? null,
+    note: s.note ?? null,
+    working_hours: s.working_hours ?? null,
+    useful_link: s.useful_link ?? null,
+    requires_booking: "no",
+    latitude: s.latitude ?? null,
+    longitude: s.longitude ?? null,
+    image_url: s.image_url ?? null,
+    user_image_url: s.user_image_url ?? null,
+    user_image_crop: s.user_image_crop ?? null,
+    attribution_name: s.attribution_name ?? null,
+    attribution_uri: s.attribution_uri ?? null,
+    booking: null,
+  };
+}
+
+function toLocations(shared: PublicLocation[]): Location[] {
+  return shared.map((s) => {
+    const { booking: _booking, ...summary } = toLocationSummary(s);
+    return {
+      ...summary,
+      google_place_id: null,
+      added_by_user_id: null,
+      added_by_email: null,
+      created_at: null,
+    };
+  });
+}
+
+/** Rebuild the itinerary tree through the same allowlist (single pass). */
+function toItinerary(shared: SharedItinerary): ItineraryResponse {
+  return {
+    days: shared.days.map((day) => ({
+      id: day.id,
+      date: day.date ?? null,
+      sort_order: day.sort_order,
+      active_option_id: day.active_option_id ?? null,
+      options: day.options.map((opt) => ({
+        id: opt.id,
+        option_index: opt.option_index,
+        starting_city: opt.starting_city ?? null,
+        ending_city: opt.ending_city ?? null,
+        created_by: null,
+        routes: opt.routes ?? [],
+        locations: opt.locations.map((ol) => ({
+          id: ol.id,
+          location_id: ol.location_id,
+          sort_order: ol.sort_order,
+          time_period: ol.time_period,
+          location: toLocationSummary(ol.location),
+        })),
+      })),
+    })),
+  };
 }
 
 function toTrip(info: SharedTripData["trip"]): Trip {
@@ -186,7 +243,11 @@ function SharedTripContent({ data }: { data: SharedTripData }) {
     () => toLocations(data.locations),
     [data.locations]
   );
-  const itineraryState = useSharedItineraryReadState(data.itinerary);
+  const itinerary = useMemo(
+    () => toItinerary(data.itinerary),
+    [data.itinerary]
+  );
+  const itineraryState = useSharedItineraryReadState(itinerary);
 
   // Map ↔ card interactions are pure UI (no data mutations), so they run in
   // shared mode too. Card click → focus the sidebar map on that location.

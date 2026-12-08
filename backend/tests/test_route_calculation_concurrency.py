@@ -60,6 +60,20 @@ def _past_iso(minutes: int = 60) -> str:
 
 ROUTE_ID = str(uuid4())
 OPTION_ID = str(uuid4())
+USER_ID = str(uuid4())
+ROUTE_REVISION = 7
+
+
+@pytest.fixture(autouse=True)
+def _guard_mocks(monkeypatch):
+    """Cost guard is exercised in its own tests; here it always allows and is observable."""
+    from backend.app.services import route_calculation as rc
+
+    reserve = MagicMock(return_value=None)
+    monkeypatch.setattr(rc.google_guard, "reserve_google_quota", reserve, raising=False)
+    monkeypatch.setattr(rc.google_guard, "ensure_google_allowed", MagicMock(return_value=None))
+    return reserve
+
 
 # Four-stop route → 3 segments
 _LOC_IDS = [str(uuid4()) for _ in range(4)]
@@ -79,6 +93,7 @@ def _make_route_row() -> dict:
         "sort_order": 0,
         "duration_seconds": None,
         "distance_meters": None,
+        "revision": ROUTE_REVISION,
     }
 
 
@@ -173,6 +188,10 @@ class _SupabaseMock:
         # Track RPC call counts
         self.batch_upsert_calls: list[Any] = []
         self.persist_calls: list[Any] = []
+        # What persist_route_segments returns (True = written, False = stale revision)
+        self.persist_result: bool = True
+        # Every .execute() against segment_cache that filtered by cache_key
+        self.cache_key_queries: list[Any] = []
 
     # ------------------------------------------------------------------
     # RPC dispatch
@@ -207,7 +226,7 @@ class _SupabaseMock:
             return _ChainResult(out)
         if name == "persist_route_segments":
             self.persist_calls.append(params)
-            return _ChainResult(None)
+            return _ChainResult(self.persist_result)
         raise AssertionError(f"Unexpected RPC call: {name!r}")
 
     # ------------------------------------------------------------------
@@ -228,7 +247,9 @@ class _SupabaseMock:
             # Return existing_segments if provided (for skip-persist test), else empty
             return _RsTable(self._existing_segments)
         if name == "segment_cache":
-            return _CacheTable(self._cache_rows_by_key, self._cache_rows_by_id)
+            return _CacheTable(
+                self._cache_rows_by_key, self._cache_rows_by_id, self.cache_key_queries
+            )
         raise AssertionError(f"Unexpected table access: {name!r}")
 
 
@@ -347,14 +368,18 @@ class _CacheTable:
         self,
         rows_by_key: dict[str, dict],
         rows_by_id: dict[str, dict] | None = None,
+        key_query_log: list | None = None,
     ) -> None:
         self._rows_by_key = rows_by_key
         self._rows_by_id = rows_by_id or {}
         self._key_filter: str | None = None
+        self._key_list: list[str] | None = None
         self._id_list: list[str] | None = None
+        self._key_query_log = key_query_log if key_query_log is not None else []
 
     def select(self, *_):
         self._key_filter = None
+        self._key_list = None
         self._id_list = None
         return self
 
@@ -366,10 +391,17 @@ class _CacheTable:
     def in_(self, key, values):
         if key == "id":
             self._id_list = [str(v) for v in values]
+        if key == "cache_key":
+            self._key_list = [str(v) for v in values]
         return self
 
     def execute(self):
+        if self._key_list is not None:
+            self._key_query_log.append(list(self._key_list))
+            matched = [self._rows_by_key[k] for k in self._key_list if k in self._rows_by_key]
+            return type("R", (), {"data": matched})()
         if self._key_filter is not None:
+            self._key_query_log.append([self._key_filter])
             row = self._rows_by_key.get(self._key_filter)
             return type("R", (), {"data": [row] if row else []})()
         if self._id_list is not None:
@@ -428,6 +460,7 @@ async def test_compute_segments_runs_google_calls_concurrently():
         transport_mode="walk",
         force_refresh=False,
         google_routes_client=google_client,
+        user_id=USER_ID,
     )
     elapsed = time.perf_counter() - t0
 
@@ -465,6 +498,7 @@ async def test_batch_upsert_called_once_per_recompute():
         transport_mode="walk",
         force_refresh=False,
         google_routes_client=google_client,
+        user_id=USER_ID,
     )
 
     assert len(sb.batch_upsert_calls) == 1, (
@@ -501,6 +535,7 @@ async def test_persist_route_segments_called_once_at_end():
         transport_mode="walk",
         force_refresh=False,
         google_routes_client=google_client,
+        user_id=USER_ID,
     )
 
     assert len(sb.persist_calls) == 1, (
@@ -549,6 +584,7 @@ async def test_one_failed_segment_does_not_block_others():
         transport_mode="walk",
         force_refresh=False,
         google_routes_client=google_client,
+        user_id=USER_ID,
     )
 
     assert len(result.segments) == 3
@@ -594,6 +630,7 @@ async def test_cache_hit_skips_google_call():
         transport_mode="walk",
         force_refresh=False,
         google_routes_client=google_client,
+        user_id=USER_ID,
     )
 
     # Only 1 Google call for the uncached segment
@@ -666,6 +703,7 @@ async def test_full_cache_hit_skips_batch_upsert_and_persist():
         transport_mode="walk",
         force_refresh=False,
         google_routes_client=google_client,
+        user_id=USER_ID,
     )
 
     assert google_client.compute_leg.call_count == 0, (
@@ -709,6 +747,7 @@ async def test_force_refresh_recomputes_all():
         transport_mode="walk",
         force_refresh=True,  # must bypass all cache
         google_routes_client=google_client,
+        user_id=USER_ID,
     )
 
     assert google_client.compute_leg.call_count == 3, (
@@ -764,9 +803,321 @@ async def test_concurrency_capped_by_semaphore():
             transport_mode="walk",
             force_refresh=False,
             google_routes_client=google_client,
+            user_id=USER_ID,
         )
 
     assert max_in_flight <= 2, (
         f"Expected max concurrency ≤ 2 (semaphore cap), got {max_in_flight}. "
         "Phase 4 must enforce GOOGLE_ROUTES_MAX_CONCURRENT_LEGS via asyncio.Semaphore."
     )
+
+
+# ===========================================================================
+# A3 / H2 / H3 / quota: revision CAS, dedupe, single cache lookup, cost guard
+# ===========================================================================
+
+
+def _dup_leg_setup():
+    """Stops A, B, A, B -> legs A->B, B->A, A->B (leg 0 and leg 2 share a cache_key)."""
+    ol_ids = [str(uuid4()) for _ in range(4)]
+    stop_rows = [{"option_location_id": ol_ids[i], "stop_order": i} for i in range(4)]
+    loc_for_stop = [0, 1, 0, 1]
+    ol_rows = [{"id": ol_ids[i], "location_id": _LOC_IDS[loc_for_stop[i]]} for i in range(4)]
+    return stop_rows, ol_rows
+
+
+async def _run(sb, google_client, **kw):
+    from backend.app.services import route_calculation as rc
+
+    kw.setdefault("transport_mode", "walk")
+    kw.setdefault("force_refresh", False)
+    return await rc.get_route_with_fresh_segments(
+        sb, ROUTE_ID, google_routes_client=google_client, user_id=USER_ID, **kw
+    )
+
+
+@pytest.mark.asyncio
+async def test_duplicate_legs_cost_one_google_call_and_one_upsert_row():
+    stop_rows, ol_rows = _dup_leg_setup()
+    sb = _SupabaseMock(stop_rows, ol_rows)
+    google_client = MagicMock()
+    google_client.compute_leg.return_value = _make_leg()
+
+    result = await _run(sb, google_client)
+
+    assert google_client.compute_leg.call_count == 2  # A->B once, B->A once
+    rows = sb.batch_upsert_calls[0]["p_rows"]
+    assert len(rows) == 2
+    assert len({r["cache_key"] for r in rows}) == 2
+    assert len(result.segments) == 3
+    assert all(s.status == STATUS_SUCCESS for s in result.segments)
+    assert all(s.distance_meters == 1000 for s in result.segments)
+    assert result.route_status == "ok"
+
+
+@pytest.mark.asyncio
+async def test_duplicate_legs_reserve_quota_for_unique_legs_only(_guard_mocks):
+    stop_rows, ol_rows = _dup_leg_setup()
+    sb = _SupabaseMock(stop_rows, ol_rows)
+    google_client = MagicMock()
+    google_client.compute_leg.return_value = _make_leg()
+
+    await _run(sb, google_client)
+
+    _guard_mocks.assert_called_once()
+    args, kwargs = _guard_mocks.call_args
+    assert "routes" in args or kwargs.get("endpoint") == "routes"
+    assert (kwargs.get("amount") if "amount" in kwargs else args[-1]) == 2
+
+
+@pytest.mark.asyncio
+async def test_persist_receives_snapshot_revision():
+    stop_rows, ol_rows = _make_stops_and_ols()
+    sb = _SupabaseMock(stop_rows, ol_rows)
+    google_client = MagicMock()
+    google_client.compute_leg.return_value = _make_leg()
+
+    await _run(sb, google_client)
+
+    assert len(sb.persist_calls) == 1
+    assert sb.persist_calls[0]["p_expected_revision"] == ROUTE_REVISION
+
+
+@pytest.mark.asyncio
+async def test_zero_or_one_stop_persist_also_carries_revision():
+    sb = _SupabaseMock([], [])
+    result = await _run(sb, MagicMock())
+    assert sb.persist_calls[0]["p_expected_revision"] == ROUTE_REVISION
+    assert result.route_status == "ok"
+
+
+@pytest.mark.asyncio
+async def test_stale_persist_returns_pending_without_raising():
+    stop_rows, ol_rows = _make_stops_and_ols()
+    sb = _SupabaseMock(stop_rows, ol_rows)
+    sb.persist_result = False
+    google_client = MagicMock()
+    google_client.compute_leg.return_value = _make_leg()
+
+    result = await _run(sb, google_client)
+
+    assert result.route_status == "pending"
+    assert len(sb.persist_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_stale_persist_zero_stops_returns_pending():
+    sb = _SupabaseMock([], [])
+    sb.persist_result = False
+    result = await _run(sb, MagicMock())
+    assert result.route_status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_stale_persist_logs_without_user_data():
+    from backend.app.services import route_calculation as rc
+
+    stop_rows, ol_rows = _make_stops_and_ols()
+    sb = _SupabaseMock(stop_rows, ol_rows)
+    sb.persist_result = False
+    google_client = MagicMock()
+    google_client.compute_leg.return_value = _make_leg()
+
+    with patch.object(rc, "logger") as log:
+        await _run(sb, google_client)
+
+    events = [c.args[0] for c in log.info.call_args_list + log.warning.call_args_list]
+    assert "route_persist_skipped_stale" in events
+    for c in log.info.call_args_list + log.warning.call_args_list:
+        if c.args and c.args[0] == "route_persist_skipped_stale":
+            assert USER_ID not in str(c.kwargs)
+
+
+@pytest.mark.asyncio
+async def test_mode_override_returns_result_but_does_not_persist():
+    stop_rows, ol_rows = _make_stops_and_ols()
+    sb = _SupabaseMock(stop_rows, ol_rows)  # stored mode = walk
+    google_client = MagicMock()
+    google_client.compute_leg.return_value = _make_leg()
+
+    result = await _run(sb, google_client, transport_mode="drive")
+
+    assert result.transport_mode == "drive"
+    assert len(result.segments) == 3
+    assert google_client.compute_leg.call_count == 3
+    assert sb.persist_calls == []
+
+
+@pytest.mark.asyncio
+async def test_cache_lookup_is_a_single_in_query():
+    stop_rows, ol_rows = _make_stops_and_ols()
+    sb = _SupabaseMock(stop_rows, ol_rows)
+    google_client = MagicMock()
+    google_client.compute_leg.return_value = _make_leg()
+
+    await _run(sb, google_client)
+
+    assert len(sb.cache_key_queries) == 1
+    assert len(sb.cache_key_queries[0]) == 3
+
+
+@pytest.mark.asyncio
+async def test_no_cache_key_query_when_everything_found_by_existing_segments():
+    stop_rows, ol_rows = _make_stops_and_ols()
+    seg_rows = [_cache_row_for_segment(i) for i in range(3)]
+    existing = [
+        {
+            "segment_order": i,
+            "from_location_id": _LOC_IDS[i],
+            "to_location_id": _LOC_IDS[i + 1],
+            "segment_cache_id": seg_rows[i]["id"],
+        }
+        for i in range(3)
+    ]
+    sb = _SupabaseMock(
+        stop_rows,
+        ol_rows,
+        cache_rows_by_key={r["cache_key"]: r for r in seg_rows},
+        existing_segments=existing,
+    )
+    await _run(sb, MagicMock())
+    assert sb.cache_key_queries == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [429, 503])
+async def test_quota_denied_makes_no_google_calls_and_writes_nothing(monkeypatch, code):
+    from fastapi import HTTPException
+
+    from backend.app.services import route_calculation as rc
+
+    def deny(*a, **k):
+        raise HTTPException(status_code=code, detail="nope")
+
+    target = "reserve_google_quota" if code == 429 else "ensure_google_allowed"
+    monkeypatch.setattr(rc.google_guard, target, deny, raising=False)
+
+    stop_rows, ol_rows = _make_stops_and_ols()
+    sb = _SupabaseMock(stop_rows, ol_rows)
+    google_client = MagicMock()
+
+    result = await _run(sb, google_client)
+
+    google_client.compute_leg.assert_not_called()
+    assert sb.batch_upsert_calls == []  # no cooldown rows written
+    assert sb.persist_calls == []
+    assert len(result.segments) == 3
+    assert all(s.error_type == "quota_exceeded" for s in result.segments)
+    assert result.route_status == "error"
+
+
+@pytest.mark.asyncio
+async def test_quota_denied_still_serves_cached_segments(_guard_mocks):
+    from fastapi import HTTPException
+
+    _guard_mocks.side_effect = HTTPException(status_code=429, detail="cap")
+    stop_rows, ol_rows = _make_stops_and_ols()
+    cached = [_cache_row_for_segment(0), _cache_row_for_segment(1)]
+    sb = _SupabaseMock(stop_rows, ol_rows, cache_rows_by_key={r["cache_key"]: r for r in cached})
+    google_client = MagicMock()
+
+    result = await _run(sb, google_client)
+
+    google_client.compute_leg.assert_not_called()
+    assert [s.status for s in result.segments[:2]] == [STATUS_SUCCESS, STATUS_SUCCESS]
+    assert result.segments[2].error_type == "quota_exceeded"
+    assert sb.batch_upsert_calls == []
+    assert sb.persist_calls == []
+
+
+@pytest.mark.asyncio
+async def test_quota_not_reserved_for_full_cache_hit(_guard_mocks):
+    stop_rows, ol_rows = _make_stops_and_ols()
+    cached = [_cache_row_for_segment(i) for i in range(3)]
+    sb = _SupabaseMock(stop_rows, ol_rows, cache_rows_by_key={r["cache_key"]: r for r in cached})
+    await _run(sb, MagicMock())
+    _guard_mocks.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_quota_reserved_before_google_call(_guard_mocks):
+    order: list[str] = []
+    _guard_mocks.side_effect = lambda *a, **k: order.append("reserve")
+    stop_rows, ol_rows = _make_stops_and_ols()
+    sb = _SupabaseMock(stop_rows, ol_rows)
+    google_client = MagicMock()
+    google_client.compute_leg.side_effect = lambda *a: (order.append("google"), _make_leg())[1]
+
+    await _run(sb, google_client)
+
+    assert order[0] == "reserve"
+    assert order.count("reserve") == 1
+    assert order.count("google") == 3
+
+
+@pytest.mark.asyncio
+async def test_transit_segments_carry_estimate_basis_and_calculated_at():
+    stop_rows, ol_rows = _make_stops_and_ols()
+    stamp = "2026-12-08T10:00:00+00:00"
+    cached = []
+    for i in range(3):
+        row = _cache_row_for_segment(i, mode="transit")
+        row["calculated_at"] = stamp
+        cached.append(row)
+    route = _make_route_row()
+    route["transport_mode"] = "transit"
+    sb = _SupabaseMock(
+        stop_rows,
+        ol_rows,
+        cache_rows_by_key={r["cache_key"]: r for r in cached},
+        route_row_override=route,
+    )
+
+    result = await _run(sb, MagicMock(), transport_mode="transit")
+
+    for s in result.segments:
+        assert s.estimate_basis == "departure_now"
+        assert s.calculated_at is not None
+        assert s.calculated_at.isoformat() == stamp
+
+
+@pytest.mark.asyncio
+async def test_walk_segments_have_no_estimate_basis():
+    stop_rows, ol_rows = _make_stops_and_ols()
+    cached = [_cache_row_for_segment(i) for i in range(3)]
+    sb = _SupabaseMock(stop_rows, ol_rows, cache_rows_by_key={r["cache_key"]: r for r in cached})
+    result = await _run(sb, MagicMock())
+    assert all(s.estimate_basis is None for s in result.segments)
+
+
+def test_segment_response_estimate_basis_rejects_other_values():
+    from pydantic import ValidationError
+
+    from backend.app.models.schemas import RouteSegmentResponse
+
+    with pytest.raises(ValidationError):
+        RouteSegmentResponse(
+            segment_order=0, from_location_id="a", to_location_id="b", estimate_basis="later"
+        )
+
+
+def test_shared_view_route_attachment_is_read_only():
+    """The public view must only read cached routes: one RPC, no tables, no Google."""
+    from types import SimpleNamespace
+
+    from backend.app.routers import itinerary_tree
+
+    opt = SimpleNamespace(id=str(uuid4()), routes=None)
+    itinerary = SimpleNamespace(days=[SimpleNamespace(options=[opt])])
+    sb = MagicMock()
+    sb.rpc.return_value.execute.return_value.data = []
+
+    itinerary_tree._attach_routes_to_itinerary(sb, itinerary)
+
+    assert [c.args[0] for c in sb.rpc.call_args_list] == ["get_itinerary_routes"]
+    sb.table.assert_not_called()
+    import inspect
+
+    src = inspect.getsource(itinerary_tree)
+    assert "route_calculation" not in src
+    assert "GoogleRoutesClient" not in src

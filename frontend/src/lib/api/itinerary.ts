@@ -172,12 +172,22 @@ export const removeLocationFromOption = (
     { method: "DELETE" }
   );
 
-/** Reorder locations within an option (one call for full new order). */
+/**
+ * Reorder locations within an option (one call for full new order).
+ * `time_periods` (optional, contract C4) maps ol_id -> period for rows whose
+ * period changes; the server writes order and periods atomically.
+ */
 export const reorderOptionLocations = (
   tripId: string,
   dayId: string,
   optionId: string,
-  body: { ol_ids: string[] }
+  body: {
+    ol_ids: string[];
+    time_periods?: Record<
+      string,
+      "morning" | "afternoon" | "evening" | "night"
+    >;
+  }
 ) =>
   request<OptionLocationResponse[]>(
     `/api/v1/trips/${tripId}/days/${dayId}/options/${optionId}/locations/reorder`,

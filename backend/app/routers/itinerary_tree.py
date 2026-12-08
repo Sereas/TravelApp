@@ -229,7 +229,7 @@ def _attach_routes_to_itinerary(supabase, itinerary: ItineraryResponse) -> None:
     "/{trip_id}/itinerary",
     response_model=ItineraryResponse,
 )
-async def get_itinerary(
+def get_itinerary(
     response: Response,
     trip_id: UUID,
     include_empty_options: bool = False,

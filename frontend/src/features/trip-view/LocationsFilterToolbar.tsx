@@ -151,7 +151,10 @@ export function LocationsFilterToolbar({
           aria-label="Filter by schedule status"
           className="flex items-center gap-1"
         >
-          {SCHEDULE_TABS.map(({ key, label }) => {
+          {SCHEDULE_TABS.filter(
+            // The public view carries no booking data: nothing can "need booking".
+            ({ key }) => !(isReadOnly && key === "needs_booking")
+          ).map(({ key, label }) => {
             const isActive = scheduleFilter === key;
             const count = tabCounts[key];
             return (

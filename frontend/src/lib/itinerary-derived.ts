@@ -18,8 +18,56 @@
 import type {
   ItineraryDay,
   ItineraryOption,
+  ItineraryOptionLocation,
   ItineraryResponse,
 } from "@/lib/api";
+
+// ---------------------------------------------------------------------------
+// Time periods + canonical visual order
+// ---------------------------------------------------------------------------
+
+/** Canonical period order — the order the timeline renders sections in. */
+export const TIME_PERIODS = [
+  "morning",
+  "afternoon",
+  "evening",
+  "night",
+] as const;
+
+export type TimePeriod = (typeof TIME_PERIODS)[number];
+
+export const TIME_PERIOD_LABELS: Record<TimePeriod, string> = {
+  morning: "Morning",
+  afternoon: "Afternoon",
+  evening: "Evening",
+  night: "Night",
+};
+
+/** Unknown / empty periods render in the morning section, so treat them so. */
+export function normalizeTimePeriod(
+  period: string | null | undefined
+): TimePeriod {
+  return (TIME_PERIODS as readonly string[]).includes(period ?? "")
+    ? (period as TimePeriod)
+    : "morning";
+}
+
+/**
+ * The order stops appear on screen: period order, then `sort_order` within a
+ * period. Stable for ties. Returns a new array.
+ */
+export function getVisualOrder(
+  option: Pick<ItineraryOption, "locations">
+): ItineraryOptionLocation[] {
+  return option.locations
+    .map((ol, index) => ({ ol, index }))
+    .sort((a, b) => {
+      const pa = TIME_PERIODS.indexOf(normalizeTimePeriod(a.ol.time_period));
+      const pb = TIME_PERIODS.indexOf(normalizeTimePeriod(b.ol.time_period));
+      return pa - pb || a.ol.sort_order - b.ol.sort_order || a.index - b.index;
+    })
+    .map(({ ol }) => ol);
+}
 
 // ---------------------------------------------------------------------------
 // getSelectedOption

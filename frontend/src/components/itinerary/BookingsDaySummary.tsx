@@ -2,6 +2,10 @@
 
 import { useMemo } from "react";
 import { cn } from "@/lib/utils";
+import {
+  computeDayBookingTotals,
+  isContinuingStay,
+} from "@/lib/booking-totals";
 import { Ticket, Check, Clock, X, BedDouble } from "lucide-react";
 
 /* ------------------------------------------------------------------ */
@@ -168,24 +172,16 @@ export function BookingsDaySummary({
     });
   }, [bookings, dayDate]);
 
-  // Group totals by currency
-  const currencyTotals = useMemo(() => {
-    const totals = new Map<string, number>();
-    for (const b of bookings) {
-      if (b.price_amount != null) {
-        const cur = b.price_currency ?? "EUR";
-        totals.set(cur, (totals.get(cur) ?? 0) + b.price_amount);
-      }
-    }
-    return totals;
-  }, [bookings]);
+  // Cancelled excluded; confirmed/pending split per currency; multi-night
+  // stays priced on check-in only (see lib/booking-totals).
+  const totals = useMemo(
+    () => computeDayBookingTotals(bookings, dayDate),
+    [bookings, dayDate]
+  );
 
   if (bookings.length === 0) return null;
 
-  const confirmedCount = bookings.filter(
-    (b) => b.status === "confirmed"
-  ).length;
-  const pricesExist = bookings.some((b) => b.price_amount != null);
+  const { confirmedCount, activeCount, cancelledCount } = totals;
 
   return (
     <div className="border-t border-border/50 pt-2">
@@ -199,17 +195,27 @@ export function BookingsDaySummary({
         </div>
         {/* Summary: confirmed count with a single status icon, no duplicate Ticket */}
         <div className="flex items-center gap-1 text-xs text-muted-foreground">
-          {confirmedCount === bookings.length ? (
-            <Check size={11} className="text-booking-done-text" />
-          ) : (
-            <Clock size={11} className="text-booking-pending-text" />
+          {activeCount > 0 && (
+            <>
+              {confirmedCount === activeCount ? (
+                <Check size={11} className="text-booking-done-text" />
+              ) : (
+                <Clock size={11} className="text-booking-pending-text" />
+              )}
+              <span>
+                <span className="font-semibold text-foreground">
+                  {confirmedCount}
+                </span>
+                /{activeCount} confirmed
+              </span>
+            </>
           )}
-          <span>
-            <span className="font-semibold text-foreground">
-              {confirmedCount}
+          {cancelledCount > 0 && (
+            <span>
+              {activeCount > 0 && "\u00B7 "}
+              {cancelledCount} cancelled
             </span>
-            /{bookings.length} confirmed
-          </span>
+          )}
         </div>
       </div>
 
@@ -219,6 +225,7 @@ export function BookingsDaySummary({
           const accomCtx = getAccommodationContext(entry, dayDate);
           const accomLabel = accommodationLabel(accomCtx);
           const entryIsAccom = isAccommodation(entry);
+          const continuing = isContinuingStay(entry, dayDate);
 
           return (
             <div
@@ -268,30 +275,59 @@ export function BookingsDaySummary({
               ) : null}
 
               {/* Price (if any) */}
-              {entry.price_amount != null && (
-                <span className="shrink-0 tabular-nums font-medium text-foreground">
-                  {formatPrice(entry.price_amount, entry.price_currency)}
-                </span>
-              )}
+              {entry.price_amount != null &&
+                (continuing && entry.status !== "cancelled" ? (
+                  <span
+                    className="shrink-0 text-muted-foreground"
+                    title="Price is counted on the check-in day"
+                  >
+                    Continuing stay
+                  </span>
+                ) : (
+                  <span className="shrink-0 tabular-nums font-medium text-foreground">
+                    {formatPrice(entry.price_amount, entry.price_currency)}
+                  </span>
+                ))}
             </div>
           );
         })}
       </div>
 
-      {/* Day total */}
-      {pricesExist && (
-        <div className="mt-1.5 flex items-center justify-between border-t border-border/30 pt-1.5 text-xs">
-          <span className="text-muted-foreground">Day total</span>
-          <div className="flex items-center gap-2">
-            {Array.from(currencyTotals.entries()).map(([cur, total]) => (
-              <span
-                key={cur}
-                className="tabular-nums font-bold text-foreground"
-              >
-                {formatPrice(total, cur)}
-              </span>
-            ))}
-          </div>
+      {/* Totals: confirmed and pending are shown separately, per currency */}
+      {(totals.confirmed.length > 0 || totals.pending.length > 0) && (
+        <div className="mt-1.5 space-y-0.5 border-t border-border/30 pt-1.5 text-xs">
+          {(
+            [
+              ["confirmed", "Confirmed", totals.confirmed],
+              ["pending", "Pending", totals.pending],
+            ] as const
+          ).map(
+            ([key, label, amounts]) =>
+              amounts.length > 0 && (
+                <div
+                  key={key}
+                  data-testid={`booking-total-${key}`}
+                  className="flex items-center justify-between"
+                >
+                  <span className="text-muted-foreground">{label}</span>
+                  <div className="flex items-center gap-2">
+                    {amounts.map(({ currency, amount }) => (
+                      <span
+                        key={currency}
+                        className={cn(
+                          "tabular-nums",
+                          key === "confirmed"
+                            ? "font-bold text-foreground"
+                            : "font-medium text-foreground/70"
+                        )}
+                      >
+                        {formatPrice(amount, currency)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )
+          )}
         </div>
       )}
     </div>

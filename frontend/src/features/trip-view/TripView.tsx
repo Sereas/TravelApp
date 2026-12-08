@@ -39,6 +39,7 @@ import {
 import { SmartLocationInput } from "@/components/locations/SmartLocationInput";
 import { EditLocationRow } from "@/components/locations/EditLocationRow";
 import { PlacesSidebarMapTrigger } from "@/features/trip-view/PlacesSidebarMapTrigger";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { useReadOnly } from "@/lib/read-only-context";
 
@@ -390,76 +391,53 @@ export function TripView({
         onShareClick={onShareClick}
       />
 
-      {/* Tabs — underline navigation */}
-      <div className="sticky top-[calc(3.5rem+var(--safe-top))] z-30 -mx-4 bg-background/95 px-4 pt-3 backdrop-blur-sm sm:-mx-6 sm:px-6 md:-mx-8 md:px-8">
-        <nav
-          className="flex gap-6 border-b border-border"
-          role="tablist"
-          aria-label="Trip sections"
-        >
-          {(
-            [
-              { key: "locations", label: "Places", icon: MapPin },
-              { key: "itinerary", label: "Itinerary", icon: Compass },
-              {
-                key: "budget",
-                label: "Budget",
-                icon: DollarSign,
-                disabled: true,
-              },
-              {
-                key: "documents",
-                label: "Documents",
-                icon: FileText,
-                disabled: true,
-              },
-            ] as const
-          ).map(({ key, label, icon: Icon, ...rest }) => {
-            const disabled = "disabled" in rest && rest.disabled;
-            return (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === key}
-                aria-disabled={disabled || undefined}
-                aria-controls={`tab-panel-${key}`}
-                id={`tab-${key}`}
-                className={cn(
-                  "-mb-px inline-flex items-center gap-1.5 border-b-2 pb-2.5 text-sm font-medium transition-colors",
-                  disabled
-                    ? "cursor-not-allowed border-transparent text-muted-foreground/40"
-                    : activeTab === key
-                      ? "border-primary text-foreground"
-                      : "border-transparent text-muted-foreground hover:text-foreground"
-                )}
-                onClick={() => !disabled && setActiveTab(key)}
-              >
-                <Icon size={15} />
-                {label}
-                {disabled && (
-                  <span className="text-[10px] font-normal text-muted-foreground/40">
-                    Soon
-                  </span>
-                )}
-                {key === "locations" && locations.length > 0 && (
-                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-bold text-muted-foreground">
-                    {locations.length}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      {/* Tabs — underline navigation (Radix: roving tabindex + arrow keys) */}
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as typeof activeTab)}
+      >
+        <div className="sticky top-[calc(3.5rem+var(--safe-top))] z-30 -mx-4 bg-background/95 px-4 pt-3 backdrop-blur-sm sm:-mx-6 sm:px-6 md:-mx-8 md:px-8">
+          <TabsList aria-label="Trip sections">
+            {(
+              [
+                { key: "locations", label: "Places", icon: MapPin },
+                { key: "itinerary", label: "Itinerary", icon: Compass },
+                {
+                  key: "budget",
+                  label: "Budget",
+                  icon: DollarSign,
+                  disabled: true,
+                },
+                {
+                  key: "documents",
+                  label: "Documents",
+                  icon: FileText,
+                  disabled: true,
+                },
+              ] as const
+            ).map(({ key, label, icon: Icon, ...rest }) => {
+              const disabled = "disabled" in rest && rest.disabled;
+              return (
+                <TabsTrigger key={key} value={key} disabled={disabled}>
+                  <Icon size={15} />
+                  {label}
+                  {disabled && (
+                    <span className="text-[10px] font-normal text-muted-foreground/40">
+                      Soon
+                    </span>
+                  )}
+                  {key === "locations" && locations.length > 0 && (
+                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-bold text-muted-foreground">
+                      {locations.length}
+                    </span>
+                  )}
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </div>
 
-      {activeTab === "locations" && (
-        <section
-          id="tab-panel-locations"
-          role="tabpanel"
-          aria-labelledby="tab-locations"
-          className="mt-8"
-        >
+        <TabsContent value="locations" tabIndex={-1} className="mt-8">
           <div
             className={
               locations.length > 0 ? "grid gap-6 lg:grid-cols-trip-places" : ""
@@ -586,11 +564,9 @@ export function TripView({
               </div>
             )}
           </div>
-        </section>
-      )}
+        </TabsContent>
 
-      {activeTab === "itinerary" && (
-        <div className="mt-6">
+        <TabsContent value="itinerary" tabIndex={-1} className="mt-6">
           <ItineraryTab
             trip={trip}
             tripId={tripId}
@@ -600,16 +576,9 @@ export function TripView({
             onLocationCreated={handleItineraryLocationCreated}
             tripMembers={tripMembers}
           />
-        </div>
-      )}
+        </TabsContent>
 
-      {activeTab === "budget" && (
-        <section
-          id="tab-panel-budget"
-          role="tabpanel"
-          aria-labelledby="tab-budget"
-          className="mt-6"
-        >
+        <TabsContent value="budget" tabIndex={-1} className="mt-6">
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/50 py-16">
             <DollarSign size={32} className="text-muted-foreground/30" />
             <h3 className="mt-3 text-lg font-semibold text-foreground">
@@ -619,16 +588,9 @@ export function TripView({
               Track expenses and split costs with your travel companions.
             </p>
           </div>
-        </section>
-      )}
+        </TabsContent>
 
-      {activeTab === "documents" && (
-        <section
-          id="tab-panel-documents"
-          role="tabpanel"
-          aria-labelledby="tab-documents"
-          className="mt-6"
-        >
+        <TabsContent value="documents" tabIndex={-1} className="mt-6">
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/50 py-16">
             <FileText size={32} className="text-muted-foreground/30" />
             <h3 className="mt-3 text-lg font-semibold text-foreground">
@@ -638,8 +600,8 @@ export function TripView({
               Store boarding passes, hotel confirmations, and travel documents.
             </p>
           </div>
-        </section>
-      )}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

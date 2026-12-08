@@ -45,7 +45,7 @@ def _option_row_to_response(row: dict) -> OptionResponse:
 
 
 @router.get("/{trip_id}/days/{day_id}/options", response_model=list[OptionResponse])
-async def list_options(
+def list_options(
     trip_id: UUID,
     day_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
@@ -74,7 +74,7 @@ async def list_options(
     response_model=OptionResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def create_option(
+def create_option(
     trip_id: UUID,
     day_id: UUID,
     body: CreateOptionBody | None = None,
@@ -140,7 +140,7 @@ async def create_option(
     "/{trip_id}/days/{day_id}/options/reorder",
     response_model=list[OptionResponse],
 )
-async def reorder_options(
+def reorder_options(
     trip_id: UUID,
     day_id: UUID,
     body: ReorderOptionsBody,
@@ -154,14 +154,14 @@ async def reorder_options(
     _ensure_resource_chain(supabase, trip_id, user_id, day_id=day_id)
     if not body.option_ids:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="option_ids must not be empty",
         )
     seen = set()
     for oid in body.option_ids:
         if oid in seen:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Duplicate option_id in option_ids",
             )
         seen.add(oid)
@@ -201,7 +201,7 @@ async def reorder_options(
     "/{trip_id}/days/{day_id}/options/{option_id}",
     response_model=OptionResponse,
 )
-async def get_option(
+def get_option(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,
@@ -226,7 +226,7 @@ async def get_option(
     "/{trip_id}/days/{day_id}/options/{option_id}",
     response_model=OptionResponse,
 )
-async def update_option(
+def update_option(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,
@@ -241,7 +241,7 @@ async def update_option(
     """
     if not body.model_fields_set:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one field must be provided for update",
         )
     _ensure_resource_chain(supabase, trip_id, user_id, day_id=day_id)  # RT 1
@@ -282,7 +282,7 @@ async def update_option(
     "/{trip_id}/days/{day_id}/options/{option_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_option(
+def delete_option(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,

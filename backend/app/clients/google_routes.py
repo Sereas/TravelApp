@@ -67,6 +67,10 @@ class GoogleRoutesClient:
         travel_mode: one of walk, drive, transit (lowercase).
         Returns distance_meters, duration_seconds, encoded_polyline, raw_response.
         Raises GoogleRoutesDisabledError if not configured; httpx.HTTPStatusError on API errors.
+
+        No ``departureTime`` is sent, so Google estimates for "leaving now". For
+        transit this means the duration is NOT tied to the traveller's actual travel
+        day; callers label such segments ``estimate_basis="departure_now"``.
         """
         mode = _TRAVEL_MODE_MAP.get(travel_mode.lower(), "WALK")
         body = {

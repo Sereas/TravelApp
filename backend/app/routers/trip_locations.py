@@ -3,7 +3,9 @@
 import contextlib
 import json
 import time
-from uuid import UUID
+from functools import partial
+from urllib.parse import unquote
+from uuid import UUID, uuid4
 
 import structlog
 from fastapi import (
@@ -17,11 +19,15 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.routing import APIRoute
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request as StarletteRequest
 from starlette.responses import StreamingResponse
 
 from backend.app.clients.google_places import GooglePlacesClient
 from backend.app.core.config import get_settings
-from backend.app.core.google_guard import bump_google_quota, ensure_google_allowed
+from backend.app.core.db_errors import error_log_fields
+from backend.app.core.google_guard import ensure_google_allowed, reserve_google_quota
 from backend.app.core.rate_limit import limiter
 from backend.app.db.supabase import get_supabase_client
 from backend.app.dependencies import (
@@ -45,12 +51,20 @@ from backend.app.services.google_list_import import (
 from backend.app.services.google_list_import import (
     ImportError as ImportServiceError,
 )
+from backend.app.services.image_sanitize import ImageRejectedError, sanitize_image
 from backend.app.services.location_projection import enrich_locations_with_photos
 from backend.app.services.place_photos import ensure_place_photo
+from backend.app.services.storage_cleanup import (
+    USER_PHOTOS_BUCKET,
+    cleanup_location_photo_objects,
+    legacy_photo_paths,
+)
 
 _ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 _MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5 MB
-_EXT_MAP = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+# Whole multipart request ceiling: the file limit plus envelope/crop_data slack.
+_MAX_UPLOAD_REQUEST_BYTES = _MAX_IMAGE_SIZE + 64 * 1024
+_USER_PHOTOS_BUCKET = USER_PHOTOS_BUCKET
 
 # Magic bytes for validating actual file content (not just Content-Type header)
 _MAGIC_BYTES: dict[str, tuple[bytes, ...]] = {
@@ -62,6 +76,76 @@ _MAGIC_BYTES: dict[str, tuple[bytes, ...]] = {
 logger: structlog.stdlib.BoundLogger = structlog.get_logger("locations")
 
 router = APIRouter(prefix="/trips", tags=["trips-locations"])
+
+
+class _BoundedUploadRoute(APIRoute):
+    """Reject oversized upload requests BEFORE the multipart body is parsed.
+
+    FastAPI parses (and spools to disk) the whole multipart body before the
+    handler runs, so the size limit has to live here: a declared
+    ``Content-Length`` over the ceiling is refused with 413 immediately, and a
+    body without a usable ``Content-Length`` (chunked) is cut off as soon as
+    the bytes received exceed the ceiling.
+    """
+
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handler(request: StarletteRequest):
+            declared = request.headers.get("content-length")
+            if declared and declared.isdigit() and int(declared) > _MAX_UPLOAD_REQUEST_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail="File too large. Maximum: 5 MB",
+                )
+            received = 0
+            upstream = request.receive
+
+            async def bounded_receive():
+                nonlocal received
+                message = await upstream()
+                if message["type"] == "http.request":
+                    received += len(message.get("body", b""))
+                    if received > _MAX_UPLOAD_REQUEST_BYTES:
+                        raise HTTPException(
+                            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                            detail="File too large. Maximum: 5 MB",
+                        )
+                return message
+
+            return await original(StarletteRequest(request.scope, bounded_receive))
+
+        return handler
+
+
+# Routes that accept file uploads live on a sub-router with the bounded route class.
+_upload_router = APIRouter(route_class=_BoundedUploadRoute)
+
+
+def _storage_path_from_url(url: str | None, trip_id: UUID, location_id: UUID) -> str | None:
+    """Derive the user-photos object path from a stored public URL.
+
+    Returns None unless the path lives under this location's own prefix, so a
+    tampered column can never make us delete someone else's object.
+    """
+    if not url:
+        return None
+    marker = f"/{_USER_PHOTOS_BUCKET}/"
+    idx = url.find(marker)
+    if idx == -1:
+        return None
+    path = url[idx + len(marker) :].split("?", 1)[0].split("#", 1)[0]
+    path = unquote(path)
+    prefix = f"{trip_id}/{location_id}"
+    if path == prefix or not path.startswith(prefix) or ".." in path:
+        return None
+    return path
+
+
+# Storage cleanup helpers live in services/storage_cleanup.py (shared with trip delete).
+_legacy_photo_paths = legacy_photo_paths
+_cleanup_location_photo_objects = cleanup_location_photo_objects
+
 
 _LOCATIONS_SELECT = (
     "location_id, trip_id, name, address, google_link, google_place_id, "
@@ -106,7 +190,7 @@ def _loc_to_response(loc: dict) -> LocationResponse:
     response_model=LocationResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def add_location(
+def add_location(
     trip_id: UUID,
     body: AddLocationBody,
     background_tasks: BackgroundTasks,
@@ -192,6 +276,7 @@ async def add_location(
             places_client,
             gp_id,
             body.photo_resource_name,
+            reserve=partial(reserve_google_quota, supabase, user_id, "place_photo"),
         )
     logger.info(
         "location_added",
@@ -206,7 +291,7 @@ async def add_location(
     "/{trip_id}/locations",
     response_model=list[LocationResponse],
 )
-async def list_locations(
+def list_locations(
     response: Response,
     trip_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
@@ -247,7 +332,7 @@ async def list_locations(
     response_model=list[LocationResponse],
     status_code=status.HTTP_201_CREATED,
 )
-async def batch_add_locations(
+def batch_add_locations(
     trip_id: UUID,
     body: list[AddLocationBody],
     background_tasks: BackgroundTasks,
@@ -265,7 +350,7 @@ async def batch_add_locations(
     """
     if not body:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one location required",
         )
     _ensure_resource_chain(supabase, trip_id, user_id)
@@ -328,6 +413,7 @@ async def batch_add_locations(
                     places_client,
                     item.google_place_id,
                     item.photo_resource_name,
+                    reserve=partial(reserve_google_quota, supabase, user_id, "place_photo"),
                 )
     out = [_loc_to_response(full) for full in final_locs]
     logger.info("locations_batch_added", trip_id=str(trip_id), count=len(body))
@@ -353,8 +439,14 @@ async def import_google_list(
 
     Delegates all import logic to the google_list_import service.  This endpoint
     drains the async iterator and returns a single ImportGoogleListResponse.
+
+    Same cost protection as the SSE variant: kill switch before anything runs,
+    and a quota reservation before every paid Place Details / photo call. When
+    the quota runs out mid-import the places already resolved are still saved
+    and the response carries ``quota_exhausted=true``.
     """
-    _ensure_resource_chain(supabase, trip_id, user_id)
+    ensure_google_allowed(get_settings(), "list_import")
+    await run_in_threadpool(_ensure_resource_chain, supabase, trip_id, user_id)
 
     if places_client is None:
         raise HTTPException(
@@ -367,6 +459,7 @@ async def import_google_list(
     imported: list[ImportedLocationSummary] = []
     existing: list[ImportedLocationSummary] = []
     failed: list[ImportedLocationSummary] = []
+    quota_exhausted = False
 
     async for event in import_google_list_iter(
         supabase,
@@ -375,6 +468,7 @@ async def import_google_list(
         user_id=str(user_id),
         user_email=user_email,
         url=body.google_list_url,
+        reserve=partial(reserve_google_quota, supabase, user_id),
     ):
         if isinstance(event, ImportServiceError):
             raise HTTPException(
@@ -393,6 +487,7 @@ async def import_google_list(
                     )
                 )
         elif isinstance(event, ImportComplete):
+            quota_exhausted = event.quota_exhausted
             for loc in event.inserted:
                 imported.append(
                     ImportedLocationSummary(
@@ -408,6 +503,7 @@ async def import_google_list(
         imported=imported,
         existing=existing,
         failed=failed,
+        quota_exhausted=quota_exhausted,
     )
 
 
@@ -487,6 +583,7 @@ def _event_to_sse_dict(
             "imported": imported_summaries,
             "existing": list(existing_items or []),
             "failed": list(failed_items or []),
+            "quota_exhausted": event.quota_exhausted,
         }
     if isinstance(event, _ImportError):
         return {"event": "error", "message": event.message}
@@ -517,15 +614,16 @@ async def import_google_list_stream(
     Cost controls:
     * Kill switch (``GOOGLE_APIS_DISABLED`` or ``GOOGLE_LIST_IMPORT_DISABLED``)
       is checked BEFORE the stream starts → HTTP 503.
-    * Per-resolved-place daily quota is checked inside the SSE loop via
-      ``bump_google_quota``. When the cap is hit mid-stream the handler
-      emits an ``error`` SSE event and closes the stream. This is the
-      biggest cost surface in the codebase (Place Details Pro per place).
+    * Quota is RESERVED by the import service immediately before each paid
+      Place Details call (cache misses only) and each photo download. When
+      the quota is refused mid-stream, enrichment stops, the places already
+      resolved are still saved, and the ``complete`` event carries
+      ``quota_exhausted=true``.
     """
     # Pre-stream checks (return proper HTTP errors, not SSE events)
     settings = get_settings()
     ensure_google_allowed(settings, "list_import")
-    _ensure_resource_chain(supabase, trip_id, user_id)
+    await run_in_threadpool(_ensure_resource_chain, supabase, trip_id, user_id)
 
     if places_client is None:
         raise HTTPException(
@@ -554,37 +652,11 @@ async def import_google_list_stream(
                 user_id=str(user_id),
                 user_email=user_email,
                 url=body.google_list_url,
+                reserve=partial(reserve_google_quota, supabase, user_id),
             ):
                 if isinstance(event, _ScrapingDone):
                     total_items = event.total_items
                 elif isinstance(event, _EnrichingItem):
-                    # Every EnrichingItem represents one billable Places
-                    # call the service already made. Bump the counter
-                    # atomically; if the cap is hit, yield an error and
-                    # close — preventing subsequent places from being
-                    # processed.
-                    try:
-                        await bump_google_quota(
-                            supabase,
-                            user_id,
-                            "list_import",
-                            settings.google_daily_cap_list_import,
-                        )
-                    except HTTPException as quota_exc:
-                        if quota_exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
-                            logger.warning(
-                                "list_import_quota_exceeded",
-                                trip_id=str(trip_id),
-                                user_id=str(user_id),
-                            )
-                            yield _sse_event(
-                                {
-                                    "event": "error",
-                                    "message": str(quota_exc.detail),
-                                }
-                            )
-                            return
-                        raise
                     if event.status == "existing":
                         existing_count += 1
                         existing_items.append(
@@ -606,7 +678,7 @@ async def import_google_list_stream(
                 if sse_dict is not None:
                     yield _sse_event(sse_dict)
         except Exception as exc:
-            logger.error("import_stream_error", error=str(exc), error_category="internal")
+            logger.error("import_stream_error", error_category="internal", **error_log_fields(exc))
             yield _sse_event({"event": "error", "message": "An unexpected error occurred."})
 
     return StreamingResponse(
@@ -624,7 +696,7 @@ async def import_google_list_stream(
     "/{trip_id}/locations/{location_id}",
     response_model=LocationResponse,
 )
-async def update_location(
+def update_location(
     trip_id: UUID,
     location_id: UUID,
     body: UpdateLocationBody,
@@ -643,7 +715,7 @@ async def update_location(
     """
     if not body.model_fields_set:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one field must be provided for update",
         )
     _ensure_resource_chain(supabase, trip_id, user_id)  # RT 1
@@ -667,7 +739,7 @@ async def update_location(
 
     if not update_data:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one field must be provided for update",
         )
 
@@ -713,9 +785,10 @@ async def update_location(
     "/{trip_id}/locations/{location_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_location(
+def delete_location(
     trip_id: UUID,
     location_id: UUID,
+    background_tasks: BackgroundTasks,
     user_id: UUID = Depends(get_current_user_id),
     supabase=Depends(get_supabase_client),
 ):
@@ -740,6 +813,10 @@ async def delete_location(
             ) from exc
         raise
 
+    # DB delete succeeded: drop the location's storage objects after the
+    # response (best-effort; one storage list + one remove, no DB calls).
+    background_tasks.add_task(_cleanup_location_photo_objects, supabase, trip_id, location_id)
+
     logger.info(
         "location_deleted",
         location_id=str(location_id),
@@ -747,11 +824,62 @@ async def delete_location(
     )
 
 
-@router.post(
+def _parse_crop_data(crop_data: str | None) -> dict | None:
+    """Validate the optional crop JSON. Raises 422 on any problem."""
+    if not crop_data:
+        return None
+    try:
+        parsed_crop = json.loads(crop_data)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="crop_data must be valid JSON",
+        ) from exc
+    required_keys = {"x", "y", "width", "height"}
+    if not isinstance(parsed_crop, dict) or not required_keys.issubset(parsed_crop.keys()):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="crop_data must contain x, y, width, height",
+        )
+    for key in required_keys:
+        val = parsed_crop[key]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or val < 0 or val > 100:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"crop_data.{key} must be a number between 0 and 100",
+            )
+    if parsed_crop["width"] <= 0 or parsed_crop["height"] <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="crop_data width and height must be greater than 0",
+        )
+    return parsed_crop
+
+
+def _magic_bytes_match(content: bytes, content_type: str) -> bool:
+    """HIGH-02: the actual bytes must match the declared Content-Type."""
+    expected_magics = _MAGIC_BYTES.get(content_type, ())
+    magic_ok = any(content.startswith(magic) for magic in expected_magics)
+    # WebP: RIFF header + bytes 8-12 must be "WEBP" (not WAV/AVI/etc.)
+    if magic_ok and content_type == "image/webp":
+        magic_ok = len(content) >= 12 and content[8:12] == b"WEBP"
+    return magic_ok
+
+
+def _too_large() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        detail=f"File too large. Maximum: {_MAX_IMAGE_SIZE} bytes (5 MB)",
+    )
+
+
+@_upload_router.post(
     "/{trip_id}/locations/{location_id}/photo",
     response_model=LocationResponse,
 )
+@limiter.limit("10/minute")
 async def upload_location_photo(
+    request: Request,
     trip_id: UUID,
     location_id: UUID,
     file: UploadFile,
@@ -763,126 +891,122 @@ async def upload_location_photo(
 
     ``crop_data`` (optional) is a JSON string ``{"x": N, "y": N, "width": N, "height": N}``
     with percentages (0-100) describing the card crop region of the full image.
+
+    Order of operations (nothing touches storage until every check passed):
+    size (413) -> type/magic bytes/crop (422) -> decode + strip metadata (422)
+    -> upload to a NEW unique object path -> update the DB row (the new object
+    is removed again if that fails) -> best-effort removal of the old object.
     """
     if file.content_type not in _ALLOWED_IMAGE_TYPES:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Invalid image type: {file.content_type}. Allowed: jpeg, png, webp",
         )
-    _ensure_resource_chain(supabase, trip_id, user_id)
+    await run_in_threadpool(_ensure_resource_chain, supabase, trip_id, user_id)
 
-    # Verify location belongs to trip
-    loc_result = (
-        supabase.table("locations")
-        .select(_LOCATIONS_SELECT)
-        .eq("location_id", str(location_id))
-        .eq("trip_id", str(trip_id))
-        .execute()
+    # Verify location belongs to trip (also yields the previous image URL)
+    loc_result = await run_in_threadpool(
+        lambda: (
+            supabase.table("locations")
+            .select(_LOCATIONS_SELECT)
+            .eq("location_id", str(location_id))
+            .eq("trip_id", str(trip_id))
+            .execute()
+        )
     )
     if not loc_result.data or len(loc_result.data) == 0:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Location not found",
         )
+    previous_url = loc_result.data[0].get("user_image_url")
 
-    # Read and validate content
-    content = await file.read()
+    # Bounded read: never hold more than limit + 1 bytes in memory.
+    content = await file.read(_MAX_IMAGE_SIZE + 1)
+    if len(content) > _MAX_IMAGE_SIZE:
+        raise _too_large()
 
-    # HIGH-02: Validate magic bytes — reject files whose actual content
-    # doesn't match the claimed Content-Type (e.g., HTML uploaded as JPEG).
-    expected_magics = _MAGIC_BYTES.get(file.content_type, ())
-    magic_ok = any(content.startswith(magic) for magic in expected_magics)
-    # WebP: RIFF header + bytes 8-12 must be "WEBP" (not WAV/AVI/etc.)
-    if magic_ok and file.content_type == "image/webp":
-        magic_ok = len(content) >= 12 and content[8:12] == b"WEBP"
-    if not magic_ok:
+    if not _magic_bytes_match(content, file.content_type):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="File content does not match the declared image type",
         )
 
-    if len(content) > _MAX_IMAGE_SIZE:
+    parsed_crop = _parse_crop_data(crop_data)
+
+    # Decode + re-encode without metadata (EXIF/GPS), off the event loop.
+    try:
+        image = await run_in_threadpool(sanitize_image, content, file.content_type)
+    except ImageRejectedError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=(
-                f"File too large ({len(content)} bytes). Maximum: {_MAX_IMAGE_SIZE} bytes (5 MB)"
-            ),
-        )
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
 
-    ext = _EXT_MAP.get(file.content_type, "jpg")
-    storage_path = f"{trip_id}/{location_id}.{ext}"
-
-    # Upsert to storage (remove old file first, ignore errors if it doesn't exist)
-    bucket = supabase.storage.from_("user-photos")
-    with contextlib.suppress(Exception):
-        bucket.remove([storage_path])
-    bucket.upload(
+    # Unique path per upload: no overwrite, no stale CDN/browser cache, no
+    # cache-buster query needed.
+    storage_path = f"{trip_id}/{location_id}/{uuid4().hex}.{image.ext}"
+    bucket = supabase.storage.from_(_USER_PHOTOS_BUCKET)
+    await run_in_threadpool(
+        bucket.upload,
         storage_path,
-        content,
-        {"content-type": file.content_type, "upsert": "true"},
+        image.data,
+        {
+            "content-type": image.content_type,
+            "cache-control": "31536000",
+            "upsert": "false",
+        },
     )
+    public_url = bucket.get_public_url(storage_path)
 
-    # Build public URL with cache-buster to avoid stale browser cache on re-upload
-    raw_url = bucket.get_public_url(storage_path)
-    public_url = f"{raw_url}?v={int(time.time())}"
+    # Point the row at the new object. If that fails the new object is an
+    # orphan: remove it and leave the previous image untouched.
+    try:
+        update_result = await run_in_threadpool(
+            lambda: (
+                supabase.table("locations")
+                .update({"user_image_url": public_url, "user_image_crop": parsed_crop})
+                .eq("location_id", str(location_id))
+                .eq("trip_id", str(trip_id))
+                .execute()
+            )
+        )
+        if not update_result.data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Location not found",
+            )
+    except Exception:
+        with contextlib.suppress(Exception):
+            await run_in_threadpool(bucket.remove, [storage_path])
+        raise
 
-    # Parse and validate crop metadata (if provided)
-    parsed_crop = None
-    if crop_data:
+    # Only now drop the previous object (best-effort).
+    old_path = _storage_path_from_url(previous_url, trip_id, location_id)
+    if old_path and old_path != storage_path:
         try:
-            parsed_crop = json.loads(crop_data)
-        except (json.JSONDecodeError, TypeError) as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="crop_data must be valid JSON",
-            ) from exc
-        required_keys = {"x", "y", "width", "height"}
-        if not isinstance(parsed_crop, dict) or not required_keys.issubset(parsed_crop.keys()):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="crop_data must contain x, y, width, height",
-            )
-        for key in required_keys:
-            val = parsed_crop[key]
-            if not isinstance(val, (int, float)) or val < 0 or val > 100:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail=f"crop_data.{key} must be a number between 0 and 100",
-                )
-        if parsed_crop["width"] <= 0 or parsed_crop["height"] <= 0:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="crop_data width and height must be greater than 0",
+            await run_in_threadpool(bucket.remove, [old_path])
+        except Exception:
+            logger.warning(
+                "old_location_photo_cleanup_failed",
+                location_id=str(location_id),
+                error_category="storage",
+                exc_info=True,
             )
 
-    # Update locations row
-    update_payload: dict = {
-        "user_image_url": public_url,
-        "user_image_crop": parsed_crop,
-    }
-    supabase.table("locations").update(update_payload).eq("location_id", str(location_id)).eq(
-        "trip_id", str(trip_id)
-    ).execute()
-
-    # Fetch updated row
-    fetch = (
-        supabase.table("locations")
-        .select(_LOCATIONS_SELECT)
-        .eq("location_id", str(location_id))
-        .eq("trip_id", str(trip_id))
-        .execute()
-    )
-    loc = fetch.data[0] if fetch.data else loc_result.data[0]
+    loc = update_result.data[0]
     loc["user_image_url"] = public_url
     loc["user_image_crop"] = parsed_crop
     # Enrich with photo URL and attribution
     gp_id = loc.get("google_place_id")
     if gp_id:
-        photos = (
-            supabase.table("place_photos")
-            .select("google_place_id, photo_url, attribution_name, attribution_uri")
-            .eq("google_place_id", gp_id)
-            .execute()
+        photos = await run_in_threadpool(
+            lambda: (
+                supabase.table("place_photos")
+                .select("google_place_id, photo_url, attribution_name, attribution_uri")
+                .eq("google_place_id", gp_id)
+                .execute()
+            )
         )
         if photos.data:
             loc["image_url"] = photos.data[0]["photo_url"]
@@ -900,7 +1024,7 @@ async def upload_location_photo(
     "/{trip_id}/locations/{location_id}/photo",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_location_photo(
+def delete_location_photo(
     trip_id: UUID,
     location_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
@@ -929,19 +1053,31 @@ async def delete_location_photo(
             detail="No user photo to delete",
         )
 
-    # Remove from storage (best-effort)
-    bucket = supabase.storage.from_("user-photos")
-    for ext in ("jpg", "png", "webp"):
-        with contextlib.suppress(Exception):
-            bucket.remove([f"{trip_id}/{location_id}.{ext}"])
-
-    # Clear the columns
+    # Clear the columns first so the row never points at a missing object.
     supabase.table("locations").update({"user_image_url": None, "user_image_crop": None}).eq(
         "location_id", str(location_id)
     ).eq("trip_id", str(trip_id)).execute()
+
+    # Remove from storage (best-effort, ONE call). The object path comes from
+    # the stored URL; if it cannot be derived, fall back to the legacy
+    # one-object-per-location names in the same call.
+    path = _storage_path_from_url(user_image_url, trip_id, location_id)
+    paths = [path] if path else _legacy_photo_paths(trip_id, location_id)
+    try:
+        supabase.storage.from_(_USER_PHOTOS_BUCKET).remove(paths)
+    except Exception:
+        logger.warning(
+            "location_photo_cleanup_failed",
+            location_id=str(location_id),
+            error_category="storage",
+            exc_info=True,
+        )
 
     logger.info(
         "location_photo_deleted",
         location_id=str(location_id),
         trip_id=str(trip_id),
     )
+
+
+router.include_router(_upload_router)

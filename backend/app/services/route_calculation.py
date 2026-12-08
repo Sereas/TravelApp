@@ -6,7 +6,19 @@ Cache is reused when eligible; only missing/stale/retry-eligible segments are re
 Phase 4: Google leg calls are dispatched concurrently via asyncio.gather +
 asyncio.to_thread.  Cache writes go through the batch_upsert_segment_cache RPC
 (single call) and route_segments are persisted via persist_route_segments RPC
-(single atomic call).  Supabase client calls remain synchronous.
+(single atomic call).  Supabase client calls remain synchronous (wrapped in
+run_in_threadpool so they never block the event loop).
+
+Safety rules (audit A3/H2):
+* The route is read together with its ``revision``; persisting is a
+  compare-and-swap on that revision.  A stale result is dropped (route comes
+  back as "pending") instead of overwriting a newer plan.
+* Identical legs inside one route are computed once (one billable call).
+* Every billable Google call is behind the cost guard (kill switch + quota
+  reserved for the unique uncached legs before any call is made).
+
+Transit estimates are computed for "departure now" (the Routes API default when
+no departure time is sent); segments are labelled with ``estimate_basis``.
 """
 
 from __future__ import annotations
@@ -15,10 +27,15 @@ import asyncio
 import time
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import structlog
+from fastapi import HTTPException
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.clients.google_routes import GoogleRoutesClient
+from backend.app.core import google_guard
+from backend.app.core.config import get_settings
 from backend.app.models.schemas import (
     RouteSegmentResponse,
     RouteWithSegmentsResponse,
@@ -32,6 +49,18 @@ STATUS_RETRYABLE_ERROR = "retryable_error"
 STATUS_CONFIG_ERROR = "config_error"
 STATUS_INPUT_ERROR = "input_error"
 STATUS_NO_ROUTE = "no_route"
+
+# Segment error_type used when the cost guard refused the Google call.
+ERROR_TYPE_QUOTA_EXCEEDED = "quota_exceeded"
+# Guard endpoint key for Routes API calls.
+GOOGLE_ROUTES_ENDPOINT = "routes"
+
+_SEGMENT_CACHE_COLUMNS = (
+    "id, cache_key, status, input_fingerprint, distance_meters, "
+    "duration_seconds, encoded_polyline, error_type, error_code, "
+    "error_message, provider_http_status, next_retry_at, "
+    "cache_expires_at, retry_count, calculated_at"
+)
 
 # Legacy: map old DB values to new
 STATUS_LEGACY_TO_NEW = {"ok": STATUS_SUCCESS, "error": STATUS_RETRYABLE_ERROR}
@@ -206,26 +235,6 @@ def should_recompute_on_view(
         except Exception:
             return True  # on parse error, allow retry
     return False
-
-
-def _fetch_cached_segment(
-    supabase: Any,
-    cache_key: str,
-) -> dict[str, Any] | None:
-    """Return full segment_cache row by cache_key or None."""
-    r = (
-        supabase.table("segment_cache")
-        .select(
-            "id, status, input_fingerprint, distance_meters, duration_seconds, encoded_polyline, "
-            "error_type, error_code, error_message, provider_http_status, "
-            "next_retry_at, cache_expires_at, retry_count"
-        )
-        .eq("cache_key", cache_key)
-        .execute()
-    )
-    if r.data and len(r.data) > 0:
-        return r.data[0]
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -407,8 +416,13 @@ def _segment_response(
     from_location_id: str,
     to_location_id: str,
     cache_row: dict[str, Any],
+    transport_mode: str | None = None,
 ) -> RouteSegmentResponse:
-    """Build RouteSegmentResponse from cache row; include retry metadata when not success."""
+    """Build RouteSegmentResponse from cache row; include retry metadata when not success.
+
+    ``estimate_basis`` is set for transit only: the stored duration is for
+    "leaving at calculation time", not for a chosen travel day.
+    """
     status = cache_row.get("status") or ""
     status = STATUS_LEGACY_TO_NEW.get(status, status)
     next_retry = cache_row.get("next_retry_at")
@@ -426,7 +440,36 @@ def _segment_response(
         error_message=cache_row.get("error_message"),
         provider_http_status=cache_row.get("provider_http_status"),
         next_retry_at=next_retry,
+        estimate_basis="departure_now" if transport_mode == "transit" else None,
+        calculated_at=cache_row.get("calculated_at"),
     )
+
+
+async def _persist_route(
+    supabase: Any,
+    route_id: str,
+    segment_rows: list[dict],
+    total_duration: int,
+    total_distance: int,
+    expected_revision: int,
+) -> bool:
+    """Compare-and-swap persist. Returns False when the route changed meanwhile."""
+    res = await run_in_threadpool(
+        lambda: supabase.rpc(
+            "persist_route_segments",
+            {
+                "p_route_id": route_id,
+                "p_segment_rows": segment_rows,
+                "p_total_duration": total_duration,
+                "p_total_distance": total_distance,
+                "p_expected_revision": expected_revision,
+            },
+        ).execute()
+    )
+    if getattr(res, "data", None) is False:
+        logger.info("route_persist_skipped_stale", route_id=route_id)
+        return False
+    return True
 
 
 async def get_route_with_fresh_segments(
@@ -435,6 +478,8 @@ async def get_route_with_fresh_segments(
     transport_mode: str | None = None,
     force_refresh: bool = False,
     google_routes_client: GoogleRoutesClient | None = None,
+    *,
+    user_id: str | UUID,
 ) -> RouteWithSegmentsResponse:
     """
     Load route and segments; for each segment decide reuse vs recompute (retry-on-view).
@@ -443,44 +488,51 @@ async def get_route_with_fresh_segments(
 
     Phase 4: Google calls run concurrently (asyncio.gather).
     Cache writes are batched into a single RPC (batch_upsert_segment_cache).
-    Segment rows + route totals are persisted atomically (persist_route_segments).
+    Segment rows + route totals are persisted atomically (persist_route_segments)
+    only if the route's ``revision`` is unchanged since it was read.
+
+    ``user_id`` is the authenticated caller; it is the owner of the Google quota
+    that gets reserved for any billable call.
     """
     start = time.perf_counter()
-    route_row = (
-        supabase.table("option_routes")
-        .select(
-            "route_id, option_id, label, transport_mode, sort_order, "
-            "duration_seconds, distance_meters"
+    route_row = await run_in_threadpool(
+        lambda: (
+            supabase.table("option_routes")
+            .select(
+                "route_id, option_id, label, transport_mode, sort_order, "
+                "duration_seconds, distance_meters, revision"
+            )
+            .eq("route_id", route_id)
+            .execute()
         )
-        .eq("route_id", route_id)
-        .execute()
     )
     if not route_row.data or len(route_row.data) == 0:
         raise LookupError("Route not found")
     route = route_row.data[0]
     option_id = str(route["option_id"])
-    mode = (transport_mode or route.get("transport_mode") or "walk").lower()
+    stored_mode = (route.get("transport_mode") or "walk").lower()
+    mode = (transport_mode or stored_mode).lower()
+    revision = int(route.get("revision") or 0)
+    # A result computed for a mode other than the stored one must not be saved
+    # against the route (it would describe a plan the route does not have).
+    persist_allowed = mode == stored_mode
 
-    stops = (
-        supabase.table("route_stops")
-        .select("option_location_id, stop_order")
-        .eq("route_id", route_id)
-        .order("stop_order")
-        .execute()
+    stops = await run_in_threadpool(
+        lambda: (
+            supabase.table("route_stops")
+            .select("option_location_id, stop_order")
+            .eq("route_id", route_id)
+            .order("stop_order")
+            .execute()
+        )
     )
     ordered = sorted((stops.data or []), key=lambda r: r["stop_order"])
     ol_ids = [str(s["option_location_id"]) for s in ordered]
     if len(ordered) < 2:
         # Zero or one stop: no segments to compute; persist zero totals
-        supabase.rpc(
-            "persist_route_segments",
-            {
-                "p_route_id": route_id,
-                "p_segment_rows": [],
-                "p_total_duration": 0,
-                "p_total_distance": 0,
-            },
-        ).execute()
+        stale = False
+        if persist_allowed:
+            stale = not await _persist_route(supabase, route_id, [], 0, 0, revision)
         return RouteWithSegmentsResponse(
             route_id=route_id,
             option_id=option_id,
@@ -491,22 +543,26 @@ async def get_route_with_fresh_segments(
             sort_order=int(route.get("sort_order", 0)),
             option_location_ids=ol_ids,
             segments=[],
-            route_status="ok",
+            route_status="pending" if stale else "ok",
         )
 
     # Resolve option_location_id → location_id via option_locations
-    ol_rows = (
-        supabase.table("option_locations").select("id, location_id").in_("id", ol_ids).execute()
+    ol_rows = await run_in_threadpool(
+        lambda: (
+            supabase.table("option_locations").select("id, location_id").in_("id", ol_ids).execute()
+        )
     )
     ol_to_loc = {str(r["id"]): str(r["location_id"]) for r in (ol_rows.data or [])}
     location_ids = [ol_to_loc.get(str(s["option_location_id"])) for s in ordered]
     if any(lid is None for lid in location_ids):
         raise LookupError("Route references deleted option_location; recalculation not possible")
-    loc_rows = (
-        supabase.table("locations")
-        .select("location_id, google_place_id, latitude, longitude")
-        .in_("location_id", list(set(location_ids)))
-        .execute()
+    loc_rows = await run_in_threadpool(
+        lambda: (
+            supabase.table("locations")
+            .select("location_id, google_place_id, latitude, longitude")
+            .in_("location_id", list(set(location_ids)))
+            .execute()
+        )
     )
     loc_by_id = {str(r["location_id"]): r for r in (loc_rows.data or [])}
 
@@ -522,6 +578,9 @@ async def get_route_with_fresh_segments(
         loc_by_id,
         google_routes_client,
         force_refresh,
+        user_id=user_id,
+        revision=revision,
+        persist_allowed=persist_allowed,
     )
     duration_ms = round((time.perf_counter() - start) * 1000, 1)
     successful = sum(1 for s in result.segments if s.status == "success")
@@ -538,6 +597,48 @@ async def get_route_with_fresh_segments(
     return result
 
 
+async def _reserve_routes_budget(supabase: Any, user_id: str | UUID, unique_legs: int) -> bool:
+    """Kill-switch check + quota reservation for ``unique_legs`` billable calls.
+
+    Returns True when the calls may go ahead. On 429/503 from the guard returns
+    False: the caller must make no Google call and write no cooldown rows.
+    Other errors (DB outage) propagate, so the call fails closed.
+    """
+    try:
+        google_guard.ensure_google_allowed(get_settings(), GOOGLE_ROUTES_ENDPOINT)
+        await run_in_threadpool(
+            google_guard.reserve_google_quota,
+            supabase,
+            user_id,
+            GOOGLE_ROUTES_ENDPOINT,
+            amount=unique_legs,
+        )
+    except HTTPException as exc:
+        if exc.status_code not in (429, 503):
+            raise
+        logger.warning(
+            "route_google_budget_denied",
+            status_code=exc.status_code,
+            legs=unique_legs,
+        )
+        return False
+    return True
+
+
+def _quota_exceeded_segment(
+    i: int, from_loc_id: str, to_loc_id: str, mode: str
+) -> RouteSegmentResponse:
+    return RouteSegmentResponse(
+        segment_order=i,
+        from_location_id=from_loc_id,
+        to_location_id=to_loc_id,
+        status=STATUS_RETRYABLE_ERROR,
+        error_type=ERROR_TYPE_QUOTA_EXCEEDED,
+        error_message="Route lookups are temporarily unavailable; try again later",
+        estimate_basis="departure_now" if mode == "transit" else None,
+    )
+
+
 async def _get_route_segments_impl(
     supabase: Any,
     route_id: str,
@@ -550,53 +651,51 @@ async def _get_route_segments_impl(
     loc_by_id: dict,
     google_client: GoogleRoutesClient | None,
     force_refresh: bool,
+    *,
+    user_id: str | UUID,
+    revision: int,
+    persist_allowed: bool,
 ) -> RouteWithSegmentsResponse:
     """
     Inner async implementation for route segment computation.
 
-    Phase 4 changes vs prior sync implementation:
-    - Google calls dispatched concurrently via asyncio.gather + asyncio.to_thread.
-    - Cache writes batched into one batch_upsert_segment_cache RPC call.
-    - Segment rows + totals persisted atomically via persist_route_segments RPC.
+    - Google calls dispatched concurrently via asyncio.gather + asyncio.to_thread,
+      one call per UNIQUE cache_key (repeated legs share the result).
+    - Cache lookup: one query by existing segment ids + at most one IN() on cache_key.
+    - Cache writes batched into one batch_upsert_segment_cache RPC call (unique rows).
+    - Segment rows + totals persisted atomically via persist_route_segments, guarded
+      by the route revision read at the start.
     """
     # Load existing route_segments and their cache rows (used for cache-hit checks)
-    rs_rows = (
-        supabase.table("route_segments")
-        .select("segment_order, from_location_id, to_location_id, segment_cache_id")
-        .eq("route_id", route_id)
-        .order("segment_order")
-        .execute()
+    rs_rows = await run_in_threadpool(
+        lambda: (
+            supabase.table("route_segments")
+            .select("segment_order, from_location_id, to_location_id, segment_cache_id")
+            .eq("route_id", route_id)
+            .order("segment_order")
+            .execute()
+        )
     )
     existing_segments = sorted((rs_rows.data or []), key=lambda r: r["segment_order"])
     cache_ids = [str(s["segment_cache_id"]) for s in existing_segments]
     cache_rows_by_id: dict[str, dict] = {}
     if cache_ids:
-        cache_list = (
-            supabase.table("segment_cache")
-            .select(
-                "id, cache_key, status, input_fingerprint, distance_meters, "
-                "duration_seconds, encoded_polyline, error_type, error_code, "
-                "error_message, provider_http_status, next_retry_at, "
-                "cache_expires_at, retry_count"
+        cache_list = await run_in_threadpool(
+            lambda: (
+                supabase.table("segment_cache")
+                .select(_SEGMENT_CACHE_COLUMNS)
+                .in_("id", cache_ids)
+                .execute()
             )
-            .in_("id", cache_ids)
-            .execute()
         )
         cache_rows_by_id = {str(r["id"]): r for r in (cache_list.data or [])}
 
     # ---------------------------------------------------------------------------
-    # Step 1: classify each segment — cache hit or needs Google call
+    # Step 1: build per-leg inputs, then resolve cache rows (no per-leg queries)
     # ---------------------------------------------------------------------------
 
-    # Per-segment inputs keyed by segment index
     seg_inputs: list[dict] = []  # params for each segment (all N-1 segments)
-    cache_hit_rows: dict[int, dict] = {}  # seg_index → existing cache row (no Google needed)
-    needs_google: list[int] = []  # seg indices that need a Google call
-    # Cache every row fetched in Step 1 (hit OR miss triggering recompute) so
-    # Step 2 can read retry_count without issuing per-segment SELECTs. Avoids
-    # the N+1 round-trips against `segment_cache` previously caused by a second
-    # _fetch_cached_segment call inside the Google-dispatch loop.
-    fetched_cache_rows: dict[int, dict | None] = {}
+    existing_by_order = {int(s["segment_order"]): s for s in existing_segments}
 
     for i in range(len(ordered) - 1):
         from_loc_id = location_ids[i]
@@ -617,67 +716,90 @@ async def _get_route_segments_impl(
         missing_coords = (
             from_lat_raw is None or from_lng_raw is None or to_lat_raw is None or to_lng_raw is None
         )
-
-        seg_inputs.append(
-            {
-                "from_loc_id": from_loc_id,
-                "to_loc_id": to_loc_id,
-                "from_place": from_place,
-                "to_place": to_place,
-                "from_lat": from_lat,
-                "from_lng": from_lng,
-                "to_lat": to_lat,
-                "to_lng": to_lng,
-                "missing_coords": missing_coords,
-            }
-        )
-
+        seg: dict[str, Any] = {
+            "from_loc_id": from_loc_id,
+            "to_loc_id": to_loc_id,
+            "from_place": from_place,
+            "to_place": to_place,
+            "from_lat": from_lat,
+            "from_lng": from_lng,
+            "to_lat": to_lat,
+            "to_lng": to_lng,
+            "missing_coords": missing_coords,
+            "cache_key": None,
+            "fingerprint": None,
+            "cache_row": None,
+        }
+        seg_inputs.append(seg)
         if missing_coords:
             continue  # will generate INPUT_ERROR row below without Google
 
-        fingerprint = _input_fingerprint(
+        seg["fingerprint"] = _input_fingerprint(
             from_place, to_place, from_lat, from_lng, to_lat, to_lng, mode
         )
-        cache_key_val = _cache_key(from_place, to_place, from_lat, from_lng, to_lat, to_lng, mode)
-
-        # Check cache by segment order from existing route_segments
-        existing_for_order = next(
-            (s for s in existing_segments if int(s["segment_order"]) == i), None
+        seg["cache_key"] = _cache_key(
+            from_place, to_place, from_lat, from_lng, to_lat, to_lng, mode
         )
-        cache_row: dict[str, Any] | None = None
+        existing_for_order = existing_by_order.get(i)
         if existing_for_order:
-            cache_row = cache_rows_by_id.get(str(existing_for_order["segment_cache_id"]))
+            seg["cache_row"] = cache_rows_by_id.get(str(existing_for_order["segment_cache_id"]))
 
-        # If not found by segment order, try by cache_key (shared across routes)
-        if cache_row is None:
-            cache_row = _fetch_cached_segment(supabase, cache_key_val)
+    # Rows not found via the route's own segments: ONE IN() query by cache_key
+    # (shared across routes). Duplicated legs collapse to a single key.
+    keys_to_lookup = sorted(
+        {s["cache_key"] for s in seg_inputs if s["cache_key"] and s["cache_row"] is None}
+    )
+    if keys_to_lookup:
+        by_key_list = await run_in_threadpool(
+            lambda: (
+                supabase.table("segment_cache")
+                .select(_SEGMENT_CACHE_COLUMNS)
+                .in_("cache_key", keys_to_lookup)
+                .execute()
+            )
+        )
+        rows_by_key = {str(r["cache_key"]): r for r in (by_key_list.data or [])}
+        for s in seg_inputs:
+            if s["cache_key"] and s["cache_row"] is None:
+                s["cache_row"] = rows_by_key.get(s["cache_key"])
 
-        # Capture the row (hit or miss) so Step 2 can read retry_count without
-        # re-selecting from segment_cache.
-        fetched_cache_rows[i] = cache_row
-
-        do_recompute = should_recompute_on_view(cache_row, force_refresh, fingerprint, mode)
-
-        if do_recompute:
+    cache_hit_rows: dict[int, dict] = {}  # seg_index → existing cache row (no Google needed)
+    needs_google: list[int] = []  # seg indices that need a Google call
+    for i, s in enumerate(seg_inputs):
+        if s["missing_coords"]:
+            continue
+        cache_row = s["cache_row"]
+        if should_recompute_on_view(cache_row, force_refresh, s["fingerprint"], mode):
             needs_google.append(i)
         else:
             cache_hit_rows[i] = cache_row  # type: ignore[assignment]
 
+    # Unique legs: first occurrence is the representative that is sent to Google.
+    rep_by_key: dict[str, int] = {}
+    for i in needs_google:
+        rep_by_key.setdefault(seg_inputs[i]["cache_key"], i)
+
     # ---------------------------------------------------------------------------
-    # Step 2: dispatch Google calls concurrently for segments that need it
+    # Step 2: cost guard, then dispatch Google calls concurrently (unique legs)
     # ---------------------------------------------------------------------------
 
     google_results: dict[int, tuple[str, dict]] = {}  # seg_index → (cache_key, row)
+    quota_denied: set[int] = set()
+
+    if needs_google and google_client is not None:
+        allowed = await _reserve_routes_budget(supabase, user_id, len(rep_by_key))
+        if not allowed:
+            quota_denied = set(needs_google)
+            needs_google = []
 
     if needs_google and google_client is not None:
         semaphore = asyncio.Semaphore(GOOGLE_ROUTES_MAX_CONCURRENT_LEGS)
+        rep_keys = list(rep_by_key.keys())
         tasks = []
-        for i in needs_google:
-            s = seg_inputs[i]
-            # Reuse the cache row already fetched in Step 1 (if any) instead of
-            # issuing another SELECT. For cache-miss segments this is None,
-            # which correctly maps to retry_count = 0.
-            existing_cache_row = fetched_cache_rows.get(i)
+        for ck in rep_keys:
+            s = seg_inputs[rep_by_key[ck]]
+            # Reuse the cache row already fetched in Step 1 (if any); a miss maps to 0.
+            existing_cache_row = s["cache_row"]
             existing_retry = (
                 (existing_cache_row.get("retry_count") or 0) if existing_cache_row else 0
             )
@@ -696,37 +818,17 @@ async def _get_route_segments_impl(
                 )
             )
         raw_results = await asyncio.gather(*tasks, return_exceptions=True)
-        for idx, seg_i in enumerate(needs_google):
-            r = raw_results[idx]
+        result_by_key: dict[str, tuple[str, dict]] = {}
+        for ck, r in zip(rep_keys, raw_results, strict=True):
             if isinstance(r, Exception):
                 # Unexpected — _compute_one_segment_async should never raise
                 logger.error(
                     "unexpected_segment_compute_error",
-                    seg_index=seg_i,
+                    cache_key=ck,
                     error=str(r),
                     error_category="internal",
                 )
-                # Build an error row inline
-                s = seg_inputs[seg_i]
-                now = _now_utc()
-                ck = _cache_key(
-                    s["from_place"],
-                    s["to_place"],
-                    s["from_lat"],
-                    s["from_lng"],
-                    s["to_lat"],
-                    s["to_lng"],
-                    mode,
-                )
-                fp = _input_fingerprint(
-                    s["from_place"],
-                    s["to_place"],
-                    s["from_lat"],
-                    s["from_lng"],
-                    s["to_lat"],
-                    s["to_lng"],
-                    mode,
-                )
+                s = seg_inputs[rep_by_key[ck]]
                 err_row = _build_segment_cache_row(
                     s["from_place"],
                     s["to_place"],
@@ -735,39 +837,25 @@ async def _get_route_segments_impl(
                     s["to_lat"],
                     s["to_lng"],
                     mode,
-                    now,
+                    _now_utc(),
                     ck,
-                    fp,
+                    s["fingerprint"],
                     existing_retry_count=0,
                     error_exc=r,
                 )
-                google_results[seg_i] = (ck, err_row)
+                result_by_key[ck] = (ck, err_row)
             else:
-                google_results[seg_i] = r
+                result_by_key[ck] = r
+        # Fan the single result back out to every occurrence of the leg
+        for i in needs_google:
+            google_results[i] = result_by_key[seg_inputs[i]["cache_key"]]
 
     elif needs_google and google_client is None:
         # Google not configured — build config_error rows for all pending segments
         now = _now_utc()
         for i in needs_google:
             s = seg_inputs[i]
-            ck = _cache_key(
-                s["from_place"],
-                s["to_place"],
-                s["from_lat"],
-                s["from_lng"],
-                s["to_lat"],
-                s["to_lng"],
-                mode,
-            )
-            fp = _input_fingerprint(
-                s["from_place"],
-                s["to_place"],
-                s["from_lat"],
-                s["from_lng"],
-                s["to_lat"],
-                s["to_lng"],
-                mode,
-            )
+            ck = s["cache_key"]
             row = {
                 "origin_place_id": s["from_place"],
                 "destination_place_id": s["to_place"],
@@ -777,7 +865,7 @@ async def _get_route_segments_impl(
                 "destination_lng": s["to_lng"],
                 "transport_mode": mode,
                 "cache_key": ck,
-                "input_fingerprint": fp,
+                "input_fingerprint": s["fingerprint"],
                 "last_attempt_at": now.isoformat(),
                 "provider": "google",
                 "status": STATUS_CONFIG_ERROR,
@@ -791,22 +879,25 @@ async def _get_route_segments_impl(
             google_results[i] = (ck, row)
 
     # ---------------------------------------------------------------------------
-    # Step 3: batch upsert all computed rows into segment_cache (single RPC)
+    # Step 3: batch upsert unique computed rows into segment_cache (single RPC)
     # ---------------------------------------------------------------------------
 
     computed_rows_by_cache_key: dict[str, dict] = {}
     if google_results:
-        rows_to_upsert = [row for (_ck, row) in google_results.values()]
-        upserted = supabase.rpc("batch_upsert_segment_cache", {"p_rows": rows_to_upsert}).execute()
+        unique_rows: dict[str, dict] = {}
+        for ck, row in google_results.values():
+            unique_rows.setdefault(ck, row)
+        rows_to_upsert = list(unique_rows.values())
+        upserted = await run_in_threadpool(
+            lambda: supabase.rpc("batch_upsert_segment_cache", {"p_rows": rows_to_upsert}).execute()
+        )
         # Index returned rows by cache_key so we can look up IDs
         for returned_row in upserted.data or []:
             ck = returned_row.get("cache_key") or ""
             computed_rows_by_cache_key[ck] = returned_row
         # Fall back to our built rows for any that didn't return (shouldn't happen)
-        for seg_i in google_results:
-            ck, built_row = google_results[seg_i]
-            if ck not in computed_rows_by_cache_key:
-                computed_rows_by_cache_key[ck] = built_row
+        for ck, built_row in unique_rows.items():
+            computed_rows_by_cache_key.setdefault(ck, built_row)
 
     # ---------------------------------------------------------------------------
     # Step 4: assemble final segment list + route_segments rows for persistence
@@ -842,6 +933,11 @@ async def _get_route_segments_impl(
             any_non_success = True
             continue
 
+        if i in quota_denied:
+            segments_out.append(_quota_exceeded_segment(i, from_loc_id, to_loc_id, mode))
+            any_non_success = True
+            continue
+
         # Determine the final cache row for this segment
         if i in google_results:
             ck, _ = google_results[i]
@@ -872,7 +968,7 @@ async def _get_route_segments_impl(
             any_non_success = True
         total_distance += cache_row.get("distance_meters") or 0
         total_duration += cache_row.get("duration_seconds") or 0
-        segments_out.append(_segment_response(i, from_loc_id, to_loc_id, cache_row))
+        segments_out.append(_segment_response(i, from_loc_id, to_loc_id, cache_row, mode))
 
         cache_id = cache_row.get("id")
         if cache_id:
@@ -892,6 +988,10 @@ async def _get_route_segments_impl(
     # computations happened AND every segment_cache_id is unchanged AND the
     # option_routes totals already match. This keeps full-cache-hit reads
     # read-only instead of churning DELETE+INSERT+UPDATE on every view.
+    #
+    # Never persist a partial picture (quota-denied legs) or a result computed
+    # for a transport mode that is not the route's stored mode. The write is a
+    # compare-and-swap on the revision read at the start of the request.
     # ---------------------------------------------------------------------------
 
     def _persist_needed() -> bool:
@@ -899,7 +999,6 @@ async def _get_route_segments_impl(
             return True  # new computation, always persist
         if len(existing_segments) != len(persist_segment_rows):
             return True  # structural change
-        existing_by_order = {int(s["segment_order"]): s for s in existing_segments}
         for row in persist_segment_rows:
             existing_row = existing_by_order.get(int(row["segment_order"]))
             if existing_row is None:
@@ -910,16 +1009,16 @@ async def _get_route_segments_impl(
             return True
         return int(route.get("distance_meters") or 0) != int(total_distance)
 
-    if _persist_needed():
-        supabase.rpc(
-            "persist_route_segments",
-            {
-                "p_route_id": route_id,
-                "p_segment_rows": persist_segment_rows,
-                "p_total_duration": total_duration,
-                "p_total_distance": total_distance,
-            },
-        ).execute()
+    stale = False
+    if persist_allowed and not quota_denied and _persist_needed():
+        stale = not await _persist_route(
+            supabase,
+            route_id,
+            persist_segment_rows,
+            total_duration,
+            total_distance,
+            revision,
+        )
 
     return RouteWithSegmentsResponse(
         route_id=route_id,
@@ -931,7 +1030,7 @@ async def _get_route_segments_impl(
         sort_order=int(route.get("sort_order", 0)),
         option_location_ids=ol_ids,
         segments=segments_out,
-        route_status="error" if any_non_success else "ok",
+        route_status="pending" if stale else ("error" if any_non_success else "ok"),
     )
 
 
@@ -984,7 +1083,7 @@ def get_route_with_segments(supabase: Any, route_id: str) -> RouteWithSegmentsRe
         supabase.table("segment_cache")
         .select(
             "id, status, distance_meters, duration_seconds, encoded_polyline, "
-            "error_type, error_message, provider_http_status, next_retry_at"
+            "error_type, error_message, provider_http_status, next_retry_at, calculated_at"
         )
         .in_("id", cache_ids)
         .execute()
@@ -1004,6 +1103,7 @@ def get_route_with_segments(supabase: Any, route_id: str) -> RouteWithSegmentsRe
                 str(s["from_location_id"]),
                 str(s["to_location_id"]),
                 c,
+                str(route.get("transport_mode") or "walk").lower(),
             )
         )
     return RouteWithSegmentsResponse(

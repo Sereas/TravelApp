@@ -74,9 +74,9 @@ def _mock_supabase(existing_place_ids: list[str] | None = None):
             m = MagicMock()
             m.execute.return_value = MagicMock(data="owner")
             return m
-        if name == "bump_google_usage":
+        if name == "reserve_google_usage":
             m = MagicMock()
-            m.execute.return_value = MagicMock(data=True)
+            m.execute.return_value = MagicMock(data="ok")
             return m
         m = MagicMock()
         m.execute.return_value = MagicMock(data=None)
@@ -340,5 +340,68 @@ def test_import_deduplicates_within_batch(client: TestClient):
             data = r.json()
             assert data["imported_count"] == 1
             assert data["existing_count"] == 1  # second place deduped
+        finally:
+            app.dependency_overrides.clear()
+
+
+# ---------------------------------------------------------------------------
+# A4: the plain endpoint has the same cost protection as the stream
+# ---------------------------------------------------------------------------
+
+PLAIN_URL = f"/api/v1/trips/{TRIP_ID}/locations/import-google-list"
+PLAIN_BODY = {"google_list_url": "https://maps.app.goo.gl/abc"}
+
+
+def test_plain_import_blocked_by_kill_switch(client: TestClient, monkeypatch):
+    from backend.app.core.config import get_settings
+
+    monkeypatch.setenv("GOOGLE_LIST_IMPORT_DISABLED", "true")
+    get_settings.cache_clear()
+    places = MagicMock()
+    _setup_overrides(_mock_supabase(), places_client=places)
+    try:
+        with patch("backend.app.services.google_list_import.GoogleListScraper") as MockScraper:
+            MockScraper.return_value.extract_places = AsyncMock(return_value=[])
+            r = client.post(PLAIN_URL, json=PLAIN_BODY)
+            assert r.status_code == 503
+            MockScraper.return_value.extract_places.assert_not_called()
+        places.search_place_id_by_text.assert_not_called()
+    finally:
+        app.dependency_overrides.clear()
+        get_settings.cache_clear()
+
+
+def test_plain_import_quota_refusal_saves_resolved_and_flags_exhausted(client: TestClient):
+    sb = _mock_supabase()
+    outcomes = iter(["ok", "user_cap", "user_cap"])
+    original_rpc = sb.rpc.side_effect
+
+    def rpc(name, params=None):
+        if name == "reserve_google_usage":
+            m = MagicMock()
+            m.execute.return_value = MagicMock(data=next(outcomes))
+            return m
+        return original_rpc(name, params)
+
+    sb.rpc.side_effect = rpc
+    scraped = [
+        ScrapedPlace(name=f"Place {c}", latitude=1.0 + i, longitude=2.0 + i)
+        for i, c in enumerate("ABC")
+    ]
+    mock_client = MagicMock()
+    mock_client.search_place_id_by_text.side_effect = lambda text, **kw: "id_" + text[-1]
+    mock_client.get_place_by_id.side_effect = lambda pid, **kw: _make_resolution(
+        pid, f"Place {pid[-1]}"
+    )
+    _setup_overrides(sb, places_client=mock_client)
+    with patch("backend.app.services.google_list_import.GoogleListScraper") as MockScraper:
+        MockScraper.return_value.extract_places = AsyncMock(return_value=scraped)
+        try:
+            r = client.post(PLAIN_URL, json=PLAIN_BODY)
+            assert r.status_code == 200
+            data = r.json()
+            assert data["imported_count"] == 1
+            assert data["quota_exhausted"] is True
+            assert mock_client.get_place_by_id.call_count == 1
         finally:
             app.dependency_overrides.clear()

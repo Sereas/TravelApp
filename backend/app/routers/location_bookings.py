@@ -50,11 +50,26 @@ def _booking_to_response(row: dict) -> BookingResponse:
     )
 
 
+def _raise_for_booking_rpc_error(exc: Exception) -> None:
+    """Map booking RPC exceptions to HTTP errors; returns None for unknown errors."""
+    msg = str(exc)
+    if "ACCESS_DENIED" in msg or "LOCATION_NOT_IN_TRIP" in msg:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Resource not found or not owned",
+        ) from exc
+    if "INVALID_MEMBER" in msg:
+        raise HTTPException(
+            status_code=422,
+            detail="booked_by_member_id is not a member of this trip",
+        ) from exc
+
+
 @router.get(
     "/{trip_id}/locations/{location_id}/booking",
     response_model=BookingResponse,
 )
-async def get_booking(
+def get_booking(
     trip_id: UUID,
     location_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
@@ -89,7 +104,7 @@ async def get_booking(
     "/{trip_id}/locations/{location_id}/booking",
     response_model=BookingResponse,
 )
-async def upsert_booking(
+def upsert_booking(
     trip_id: UUID,
     location_id: UUID,
     body: UpsertBookingBody,
@@ -100,15 +115,15 @@ async def upsert_booking(
     Create or update the booking for a location.
     Atomically upserts the booking and syncs location.requires_booking.
 
-    Round-trip budget: 2 RT
-      RT 1 -- ownership (verify_member_access)
-      RT 2 -- upsert_location_booking RPC (transactional)
+    Round-trip budget: 1 RT
+      RT 1 -- upsert_location_booking RPC: verifies editor membership for
+              p_user_id, locks the location, validates the booker, then upserts
+              (all in one transaction).
     """
-    _ensure_resource_chain(supabase, trip_id, user_id)
-
     clear_fields = body.clear_fields or []
 
     rpc_params: dict = {
+        "p_user_id": str(user_id),
         "p_location_id": str(location_id),
         "p_trip_id": str(trip_id),
     }
@@ -119,9 +134,9 @@ async def upsert_booking(
     if body.party_size is not None:
         rpc_params["p_party_size"] = body.party_size
     if body.party_members is not None:
-        rpc_params["p_party_members"] = [m.model_dump() for m in body.party_members]
+        rpc_params["p_party_members"] = [m.model_dump(mode="json") for m in body.party_members]
     if body.booked_by_member_id is not None:
-        rpc_params["p_booked_by_member_id"] = body.booked_by_member_id
+        rpc_params["p_booked_by_member_id"] = str(body.booked_by_member_id)
     if body.booked_by_name is not None:
         rpc_params["p_booked_by_name"] = body.booked_by_name
     if body.confirmation_code is not None:
@@ -144,11 +159,7 @@ async def upsert_booking(
     try:
         result = supabase.rpc("upsert_location_booking", rpc_params).execute()
     except Exception as exc:
-        if "LOCATION_NOT_IN_TRIP" in str(exc):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Location not found in this trip",
-            ) from exc
+        _raise_for_booking_rpc_error(exc)
         raise
 
     if not result.data:
@@ -169,36 +180,36 @@ async def upsert_booking(
     "/{trip_id}/locations/{location_id}/booking",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def delete_booking(
+def delete_booking(
     trip_id: UUID,
     location_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
     supabase=Depends(get_supabase_client),
 ):
     """
-    Delete the booking for a location. Resets requires_booking to 'yes'.
+    Clear the booking for a location (idempotent). Always resets
+    requires_booking to 'no'; returns 204 whether or not a booking row existed.
 
-    Round-trip budget: 2 RT
-      RT 1 -- ownership (verify_member_access)
-      RT 2 -- delete_location_booking RPC (transactional)
+    Round-trip budget: 1 RT
+      RT 1 -- clear_location_booking RPC: membership check + lock + delete +
+              requires_booking reset in one transaction.
     """
-    _ensure_resource_chain(supabase, trip_id, user_id)
-
     try:
-        supabase.rpc(
-            "delete_location_booking",
-            {"p_location_id": str(location_id), "p_trip_id": str(trip_id)},
+        result = supabase.rpc(
+            "clear_location_booking",
+            {
+                "p_user_id": str(user_id),
+                "p_trip_id": str(trip_id),
+                "p_location_id": str(location_id),
+            },
         ).execute()
     except Exception as exc:
-        if "BOOKING_NOT_FOUND" in str(exc):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No booking found for this location",
-            ) from exc
+        _raise_for_booking_rpc_error(exc)
         raise
 
     logger.info(
-        "booking_deleted",
+        "booking_cleared",
         location_id=str(location_id),
         trip_id=str(trip_id),
+        had_booking=bool(result.data),
     )

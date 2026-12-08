@@ -86,18 +86,14 @@ export function ItineraryDayRail({
                 aria-label={`Day ${i + 1}: ${dateLabel}${city.text ? `, ${city.text}` : ""}${isPlanned ? `, ${locationCount} stop${locationCount === 1 ? "" : "s"}` : ""}`}
                 className={cn(
                   "ticket-card group relative w-[160px] shrink-0 cursor-pointer py-2 pl-3 pr-5 text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  isSelected
-                    ? "z-10"
-                    : isPlanned
-                      ? ""
-                      : "opacity-50 hover:opacity-90"
+                  isSelected && "z-10"
                 )}
               >
                 <span className="text-base font-bold tracking-tight text-foreground">
                   {dateLabel}
                 </span>
 
-                <div className="mt-1.5 text-[11px] text-muted-foreground">
+                <div className="mt-1.5 text-xs text-foreground/70">
                   {city.text ? (
                     city.start && city.end && !city.isSameCity ? (
                       <div className="flex gap-1.5">
@@ -126,7 +122,7 @@ export function ItineraryDayRail({
                       </div>
                     )
                   ) : (
-                    <span className="italic text-muted-foreground/25">
+                    <span className="text-xs italic text-foreground/70">
                       No destination
                     </span>
                   )}
@@ -135,10 +131,8 @@ export function ItineraryDayRail({
                 <div className="mt-1">
                   <span
                     className={cn(
-                      "text-[10px] tabular-nums",
-                      isPlanned
-                        ? "font-medium text-muted-foreground/50"
-                        : "text-muted-foreground/25"
+                      "text-xs tabular-nums text-foreground/70",
+                      isPlanned && "font-medium"
                     )}
                   >
                     {isPlanned

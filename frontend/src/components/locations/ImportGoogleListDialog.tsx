@@ -38,6 +38,7 @@ type ImportResult = {
   imported: LocationSummary[];
   existing: LocationSummary[];
   failed: LocationSummary[];
+  quota_exhausted: boolean;
 };
 
 type Phase = "input" | "scraping" | "enriching" | "saving" | "result" | "error";
@@ -118,6 +119,7 @@ export function ImportGoogleListDialog({
           imported: event.imported,
           existing: event.existing,
           failed: event.failed,
+          quota_exhausted: event.quota_exhausted === true,
         });
         setPhase("result");
         break;
@@ -321,6 +323,19 @@ export function ImportGoogleListDialog({
         {/* RESULT PHASE */}
         {phase === "result" && result && (
           <div className="space-y-4">
+            {result.quota_exhausted && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-lg border border-booking-pending-border bg-booking-pending-bg p-3 text-xs text-booking-pending-text"
+              >
+                <Info size={14} className="mt-0.5 shrink-0" />
+                <p>
+                  The import stopped early because the daily Google lookup limit
+                  was reached. The places resolved so far were saved; try the
+                  rest again tomorrow.
+                </p>
+              </div>
+            )}
             <div className="flex gap-3">
               {result.imported_count > 0 && (
                 <div className="flex-1 rounded-lg border border-brand/20 bg-brand/5 p-3 text-center">

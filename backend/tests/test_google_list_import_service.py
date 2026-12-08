@@ -149,6 +149,10 @@ def _make_places_client(resolutions: dict[str, _FakeResolved]):
     return client
 
 
+def _ok_reserve(endpoint: str) -> None:
+    return None
+
+
 async def _collect(gen: AsyncIterator) -> list:
     events = []
     async for event in gen:
@@ -177,6 +181,7 @@ async def test_import_yields_scraping_started_first():
         gen = import_google_list_iter(
             sb,
             pc,
+            reserve=_ok_reserve,
             trip_id=trip_id,
             user_id=user_id,
             user_email=None,
@@ -211,6 +216,7 @@ async def test_import_happy_path_event_sequence():
             import_google_list_iter(
                 sb,
                 pc,
+                reserve=_ok_reserve,
                 trip_id=trip_id,
                 user_id=user_id,
                 user_email="u@test.com",
@@ -253,6 +259,7 @@ async def test_import_deduplicates_existing_place_ids():
             import_google_list_iter(
                 sb,
                 pc,
+                reserve=_ok_reserve,
                 trip_id=trip_id,
                 user_id=user_id,
                 user_email=None,
@@ -284,6 +291,7 @@ async def test_import_yields_import_error_on_scrape_failure():
             import_google_list_iter(
                 sb,
                 pc,
+                reserve=_ok_reserve,
                 trip_id=trip_id,
                 user_id=str(uuid4()),
                 user_email=None,
@@ -355,6 +363,7 @@ async def test_import_single_batch_insert():
             import_google_list_iter(
                 _SB(),
                 pc,
+                reserve=_ok_reserve,
                 trip_id=trip_id,
                 user_id=user_id,
                 user_email=None,
@@ -364,3 +373,140 @@ async def test_import_single_batch_insert():
 
     # Only one batch INSERT call (not 4)
     assert insert_call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# A4: reserve-before-spend inside the import
+# ---------------------------------------------------------------------------
+
+
+def _run(sb, pc, places, reserve, trip_id=None):
+    async def _fake_extract(url):
+        return places
+
+    async def _go():
+        with patch("backend.app.services.google_list_import.GoogleListScraper") as MockScraper:
+            MockScraper.return_value.extract_places = _fake_extract
+            return await _collect(
+                import_google_list_iter(
+                    sb,
+                    pc,
+                    reserve=reserve,
+                    trip_id=trip_id or str(uuid4()),
+                    user_id=str(uuid4()),
+                    user_email=None,
+                    url="https://maps.google.com/x",
+                )
+            )
+
+    return _go()
+
+
+@pytest.mark.asyncio
+async def test_reserve_called_before_each_place_details_call():
+    from unittest.mock import Mock
+
+    places = [_FakePlace(f"P{i}", 1.0 + i, 2.0 + i) for i in range(2)]
+    resolutions = {f"P{i}": _fake_resolved(f"P{i}", f"gp_{i}") for i in range(2)}
+    sb, _ = _make_supabase("t")
+    pc = _make_places_client(resolutions)
+    manager = Mock()
+    manager.reserve.side_effect = lambda ep: None
+    original = pc.get_place_by_id.side_effect
+
+    def tracked(pid, **kw):
+        manager.details(pid)
+        return original(pid, **kw)
+
+    pc.get_place_by_id.side_effect = tracked
+    await _run(sb, pc, places, manager.reserve)
+    names = [c[0] for c in manager.mock_calls]
+    assert names == ["reserve", "details", "reserve", "details"]
+    assert all(c.args == ("list_import",) for c in manager.reserve.call_args_list)
+
+
+@pytest.mark.asyncio
+async def test_no_reserve_for_existing_or_cached_places():
+    places = [_FakePlace("Existing", 1.0, 2.0), _FakePlace("Cached", 3.0, 4.0)]
+    resolutions = {
+        "Existing": _fake_resolved("Existing", "gp_existing"),
+        "Cached": _fake_resolved("Cached", "gp_cached"),
+    }
+    sb, inserted = _make_supabase("t", existing_place_ids=["gp_existing"])
+    pc = _make_places_client(resolutions)
+    reserve = MagicMock()
+    with patch(
+        "backend.app.services.google_list_import.lookup_cached_place",
+        side_effect=lambda _sb, pid: resolutions["Cached"] if pid == "gp_cached" else None,
+    ):
+        events = await _run(sb, pc, places, reserve)
+    reserve.assert_not_called()
+    pc.get_place_by_id.assert_not_called()
+    assert len(inserted) == 1
+    assert next(e for e in events if isinstance(e, ImportComplete)).quota_exhausted is False
+
+
+@pytest.mark.asyncio
+async def test_quota_exhausted_mid_import_still_saves_resolved_places():
+    from fastapi import HTTPException
+
+    places = [_FakePlace(f"P{i}", 1.0 + i, 2.0 + i) for i in range(3)]
+    resolutions = {f"P{i}": _fake_resolved(f"P{i}", f"gp_{i}") for i in range(3)}
+    sb, inserted = _make_supabase("t")
+    pc = _make_places_client(resolutions)
+    calls = {"n": 0}
+
+    def reserve(endpoint):
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise HTTPException(status_code=429, detail="cap")
+
+    events = await _run(sb, pc, places, reserve)
+
+    complete = [e for e in events if isinstance(e, ImportComplete)]
+    assert len(complete) == 1
+    assert complete[0].quota_exhausted is True
+    assert len(complete[0].inserted) == 1
+    assert len(inserted) == 1
+    assert any(isinstance(e, SavingStarted) for e in events)
+    # Enrichment stopped: only one Place Details call, one enriching event.
+    assert pc.get_place_by_id.call_count == 1
+    assert len([e for e in events if isinstance(e, EnrichingItem)]) == 1
+    assert not any(isinstance(e, ImportError) for e in events)
+    assert calls["n"] == 2  # no further reservations after the refusal
+
+
+@pytest.mark.asyncio
+async def test_non_quota_http_error_from_reserve_propagates():
+    from fastapi import HTTPException
+
+    sb, _ = _make_supabase("t")
+    pc = _make_places_client({"P": _fake_resolved("P", "gp_p")})
+
+    def reserve(endpoint):
+        raise HTTPException(status_code=503, detail="down")
+
+    with pytest.raises(HTTPException):
+        await _run(sb, pc, [_FakePlace("P", 1.0, 2.0)], reserve)
+
+
+@pytest.mark.asyncio
+async def test_photo_warm_reserves_place_photo_and_skips_fetch_when_refused():
+    from fastapi import HTTPException
+
+    resolved = _fake_resolved("P", "gp_p")
+    resolved.first_photo_resource = "places/gp_p/photos/abc"
+    sb, _inserted = _make_supabase("t")
+    pc = _make_places_client({"P": resolved})
+    seen: list[str] = []
+
+    def reserve(endpoint):
+        seen.append(endpoint)
+        if endpoint == "place_photo":
+            raise HTTPException(status_code=429, detail="photo cap")
+
+    events = await _run(sb, pc, [_FakePlace("P", 1.0, 2.0)], reserve)
+    assert seen == ["list_import", "place_photo"]
+    pc.fetch_photo_bytes.assert_not_called()
+    complete = next(e for e in events if isinstance(e, ImportComplete))
+    assert len(complete.inserted) == 1  # place still saved

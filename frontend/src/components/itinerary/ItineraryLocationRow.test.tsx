@@ -43,8 +43,6 @@ function renderRow(
     routeInfos: [],
     topConnectorHex: null,
     bottomConnectorHex: null,
-    timePickerOpenId: null,
-    tpTriggerRef: { current: null },
     currentOptionId: "opt-1",
     dayId: "day-1",
     calculatingRouteId: null,
@@ -55,7 +53,6 @@ function renderRow(
     onDrop: vi.fn(),
     onDropLeave: vi.fn(),
     onToggleExpanded: vi.fn(),
-    onToggleTimePicker: vi.fn(),
     onRemoveLocation: vi.fn(),
     ...overrides,
   };
@@ -71,17 +68,15 @@ describe("ItineraryLocationRow", () => {
     vi.clearAllMocks();
   });
 
-  it("toggles expanded details and time picker actions", async () => {
+  it("toggles expanded details", async () => {
     const { props } = renderRow();
 
-    const expandBtn = screen.getByRole("button", { expanded: false });
+    const expandBtn = screen.getByRole("button", {
+      expanded: false,
+      name: /^Eiffel Tower/,
+    });
     await userEvent.click(expandBtn);
     expect(props.onToggleExpanded).toHaveBeenCalledWith("ol-1");
-
-    await userEvent.click(
-      screen.getByRole("button", { name: /time: morning/i })
-    );
-    expect(props.onToggleTimePicker).toHaveBeenCalledWith("ol-1");
   });
 
   it("removes a location from the current option", async () => {

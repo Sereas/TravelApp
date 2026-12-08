@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from backend.app.db.supabase import get_supabase_client
 from backend.app.dependencies import get_current_user_id
 from backend.app.main import app
+from backend.tests.day_rpc_shim import DayRpcShim
 
 
 def test_list_days_own_trip_empty_returns_200_empty_array(
@@ -162,7 +163,7 @@ def test_create_day_returns_201_and_assigns_sort_order(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(
             f"/api/v1/trips/{trip_id}/days",
@@ -197,7 +198,7 @@ def test_create_day_nonexistent_trip_returns_404(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days", json={})
         assert r.status_code == 404
@@ -863,7 +864,7 @@ def test_generate_days_empty_trip_creates_all_days(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days/generate")
         assert r.status_code == 201
@@ -910,7 +911,7 @@ def test_generate_days_skips_existing_dates(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days/generate")
         assert r.status_code == 201
@@ -956,7 +957,7 @@ def test_generate_days_all_covered_returns_existing(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days/generate")
         assert r.status_code == 201
@@ -991,7 +992,7 @@ def test_generate_days_no_dates_returns_400(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days/generate")
         assert r.status_code == 400
@@ -1032,7 +1033,7 @@ def test_generate_days_reorders_by_date(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days/generate")
         assert r.status_code == 201
@@ -1361,7 +1362,7 @@ def test_generate_days_cleans_empty_dateless_days(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days/generate")
         assert r.status_code == 201
@@ -1429,7 +1430,7 @@ def test_generate_days_keeps_dateless_days_with_content(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days/generate")
         assert r.status_code == 201

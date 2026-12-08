@@ -82,13 +82,13 @@ def _mock_supabase(existing_place_ids: list[str] | None = None):
 
     sb.table.side_effect = _table
 
-    # `bump_google_usage` quota RPC (list-import guard). Default: always
+    # `reserve_google_usage` quota RPC (list-import guard). Default: always
     # under cap so existing happy-path tests don't need to re-stub it.
     # The cap-exceeded test overrides this with its own supabase mock.
     def _rpc(name, params=None):
-        if name == "bump_google_usage":
+        if name == "reserve_google_usage":
             m = MagicMock()
-            m.execute.return_value = MagicMock(data=True)
+            m.execute.return_value = MagicMock(data="ok")
             return m
         if name == "verify_member_access":
             m = MagicMock()
@@ -480,15 +480,16 @@ def test_list_import_respects_kill_switch(client: TestClient, monkeypatch):
 
 
 def test_list_import_stops_on_daily_cap_mid_stream(client: TestClient):
-    """Daily cap is hit on the 3rd place — stream emits 'error' and closes.
+    """Daily cap is hit on the 3rd place — stream saves the first two and completes.
 
     Setup: 3 scraped places, quota supabase returns True for places 1-2 and
     False for place 3. The stream must:
     - Emit 'enriching' events for the first 2 places (imported)
-    - Emit an 'error' event when the 3rd place hits the cap
-    - NOT emit a 'complete' event after the error
+    - Stop enriching when the 3rd reservation is refused (no Places call for it)
+    - STILL save the 2 places already resolved and emit 'complete' with
+      quota_exhausted=True (no 'error' event)
 
-    This validates that bump_google_usage is called inside the SSE streaming
+    This validates that reserve_google_usage is called inside the SSE streaming
     loop per resolved place, and the handler terminates correctly on cap hit.
     """
     scraped = [
@@ -518,11 +519,11 @@ def test_list_import_stops_on_daily_cap_mid_stream(client: TestClient):
             self._bump_count = 0
 
         def rpc(self, name, params=None):
-            if name == "bump_google_usage":
+            if name == "reserve_google_usage":
                 self._bump_count += 1
                 under_cap = self._bump_count <= 2  # first 2 are fine, 3rd hits cap
                 m = MagicMock()
-                m.execute.return_value = MagicMock(data=under_cap)
+                m.execute.return_value = MagicMock(data="ok" if under_cap else "user_cap")
                 return m
             # For verify_resource_chain (ownership check)
             if name in ("verify_member_access", "verify_resource_chain"):
@@ -579,28 +580,15 @@ def test_list_import_stops_on_daily_cap_mid_stream(client: TestClient):
             events = _parse_sse_events(resp.text)
             event_types = [e.get("event") for e in events]
 
-            # The first 2 places must have been processed
             enriching_events = [e for e in events if e.get("event") == "enriching"]
-            assert len(enriching_events) >= 2, (
-                f"Expected at least 2 enriching events before cap hit, got {len(enriching_events)}"
-            )
-            # The stream must have emitted an error event for the cap
-            assert "error" in event_types, (
-                f"Expected an 'error' event when daily cap is hit mid-stream. "
-                f"Got events: {event_types}"
-            )
-            error_event = next(e for e in events if e.get("event") == "error")
-            error_msg = error_event.get("message", "").lower()
-            assert (
-                "daily" in error_msg
-                or "quota" in error_msg
-                or "cap" in error_msg
-                or "limit" in error_msg
-            ), f"Error message must mention cap/quota/daily, got: {error_msg!r}"
-            # No 'complete' after the cap-triggered error
-            assert "complete" not in event_types, (
-                "A 'complete' event must not appear after the daily cap error"
-            )
+            assert len(enriching_events) == 2
+            assert "error" not in event_types
+            assert "saving" in event_types
+            complete = next(e for e in events if e.get("event") == "complete")
+            assert complete["quota_exhausted"] is True
+            assert complete["imported_count"] == 2
+            # The third place was never fetched from Google
+            assert mock_places.get_place_by_id.call_count == 2
         finally:
             app.dependency_overrides.clear()
 
@@ -654,5 +642,29 @@ def test_stream_all_duplicates_no_saving_event(client: TestClient):
             assert complete["imported_count"] == 0
             assert complete["existing_count"] == 1
             assert complete["failed_count"] == 0
+        finally:
+            app.dependency_overrides.clear()
+
+
+def test_stream_complete_reports_quota_not_exhausted_by_default(client: TestClient):
+    sb = _mock_supabase()
+    mock_places = MagicMock()
+    mock_places.search_place_id_by_text.return_value = "pid"
+    mock_places.get_place_by_id.return_value = _make_resolution("pid", "Place A")
+    _setup_overrides(sb, places_client=mock_places)
+    with patch("backend.app.services.google_list_import.GoogleListScraper") as MockScraper:
+        MockScraper.return_value.extract_places = AsyncMock(
+            return_value=[ScrapedPlace(name="Place A", latitude=48.86, longitude=2.34)]
+        )
+        try:
+            resp = client.post(STREAM_URL, json=REQUEST_BODY)
+            complete = next(e for e in _parse_sse_events(resp.text) if e["event"] == "complete")
+            assert complete["quota_exhausted"] is False
+            # one reservation (cache miss) for the one Place Details call
+            reserve_calls = [
+                c for c in sb.rpc.call_args_list if c.args[0] == "reserve_google_usage"
+            ]
+            assert len(reserve_calls) == 1
+            assert reserve_calls[0].args[1]["p_endpoint"] == "list_import"
         finally:
             app.dependency_overrides.clear()

@@ -73,6 +73,18 @@ class MockSupabaseTrips:
             if trip and trip.get("user_id") == user_id:
                 return _RpcResult("owner")
             return _RpcResult(None)
+        if fn_name == "change_trip_dates":
+            # Date changes go through the atomic RPC (owner check is inside it).
+            trip = self._trips_store.get(params["p_trip_id"])
+            if trip is None or trip.get("user_id") != params["p_user_id"]:
+                raise Exception("ACCESS_DENIED")
+            if params["p_set_start"]:
+                trip["start_date"] = params["p_new_start"]
+            if params["p_set_end"]:
+                trip["end_date"] = params["p_new_end"]
+            if params["p_trip_name"] is not None:
+                trip["trip_name"] = params["p_trip_name"]
+            return _RpcResult({"status": "applied", "trip": dict(trip)})
         raise AssertionError(f"Unexpected RPC: {fn_name}")
 
 

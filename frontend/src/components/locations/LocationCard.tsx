@@ -41,6 +41,7 @@ import { ImageLightbox } from "@/components/ui/image-lightbox";
 import { api } from "@/lib/api";
 import type { ImageCropData } from "@/lib/api/types";
 import { cropToBgStyle } from "@/lib/image-crop";
+import { safeHttpUrl } from "@/lib/safe-url";
 
 export interface LocationCardProps {
   id: string;
@@ -104,7 +105,7 @@ function BookingBadge({ status }: { status: string }) {
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout>>();
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
@@ -498,6 +499,10 @@ export function LocationCard({
   const eAddress = editState.getValue("address", address);
   const eWorkingHours = editState.getValue("working_hours", working_hours);
   const eUsefulLink = editState.getValue("useful_link", useful_link);
+  // Only http(s) URLs may become links; anything else renders as plain text.
+  const safeAttributionUri = safeHttpUrl(attribution_uri);
+  const safeGoogleLink = safeHttpUrl(google_link);
+  const safeUsefulLink = safeHttpUrl(eUsefulLink);
   const eCategory = editState.getValue("category", category);
   const eBooking = editState.getValue("requires_booking", requires_booking);
 
@@ -606,9 +611,9 @@ export function LocationCard({
                 )}
                 {showAttribution && (
                   <div className="absolute bottom-0 right-0 bg-black/50 px-1.5 py-0.5 text-[10px] leading-tight text-white/80">
-                    {attribution_uri ? (
+                    {safeAttributionUri ? (
                       <a
-                        href={attribution_uri}
+                        href={safeAttributionUri}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="hover:text-white"
@@ -999,10 +1004,10 @@ export function LocationCard({
                 placeholder="Full address"
                 copyable
               />
-              {google_link && (
+              {safeGoogleLink && (
                 <div className="group/gmaps flex items-center gap-1">
                   <a
-                    href={google_link}
+                    href={safeGoogleLink}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex w-fit items-center gap-1 rounded-md text-xs text-primary transition-colors hover:text-primary-strong"
@@ -1011,7 +1016,10 @@ export function LocationCard({
                     Open in Google Maps
                   </a>
                   <span className="opacity-0 transition-opacity hover-none:opacity-100 group-hover/gmaps:opacity-100">
-                    <CopyButton text={google_link} label="Google Maps link" />
+                    <CopyButton
+                      text={safeGoogleLink}
+                      label="Google Maps link"
+                    />
                   </span>
                 </div>
               )}
@@ -1175,16 +1183,22 @@ export function LocationCard({
                   }
                 >
                   <Link2 size={12} className="shrink-0 text-muted-foreground" />
-                  <a
-                    href={eUsefulLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    className="truncate text-xs text-primary transition-colors hover:text-primary-strong"
-                  >
-                    {domainFromUrl(eUsefulLink)}
-                    <ExternalLink size={9} className="ml-0.5 inline" />
-                  </a>
+                  {safeUsefulLink ? (
+                    <a
+                      href={safeUsefulLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="truncate text-xs text-primary transition-colors hover:text-primary-strong"
+                    >
+                      {domainFromUrl(safeUsefulLink)}
+                      <ExternalLink size={9} className="ml-0.5 inline" />
+                    </a>
+                  ) : (
+                    <span className="truncate text-xs text-muted-foreground">
+                      {eUsefulLink}
+                    </span>
+                  )}
                   {!readOnly && tripId && (
                     <Pencil
                       size={10}

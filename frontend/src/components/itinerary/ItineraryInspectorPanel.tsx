@@ -93,7 +93,12 @@ export function ItineraryInspectorPanel({
       })
       .map((ol) => ({
         locationName: ol.location.name,
-        status: ol.location.booking?.status ?? "pending",
+        // No booking row: the checklist flag is the only signal we have.
+        status:
+          ol.location.booking?.status ??
+          (ol.location.requires_booking === "yes_done"
+            ? "confirmed"
+            : "pending"),
         booking_time: ol.location.booking?.booking_time ?? null,
         confirmation_code: ol.location.booking?.confirmation_code ?? null,
         price_amount: ol.location.booking?.price_amount ?? null,

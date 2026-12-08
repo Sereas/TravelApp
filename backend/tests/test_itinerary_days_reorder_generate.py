@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from backend.app.db.supabase import get_supabase_client
 from backend.app.dependencies import get_current_user_id
 from backend.app.main import app
+from backend.tests.day_rpc_shim import DayRpcShim
 
 
 def _setup_trip_with_days(mock_supabase_trips_and_days, mock_user_id):
@@ -145,7 +146,7 @@ def test_generate_days_happy_path_creates_range_and_sort_order(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days/generate")
         assert r.status_code == 201
@@ -185,7 +186,7 @@ def test_generate_days_when_some_days_exist_fills_missing(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days/generate")
         assert r.status_code == 201
@@ -219,7 +220,7 @@ def test_generate_days_missing_dates_returns_400(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days/generate")
         assert r.status_code == 400
@@ -250,7 +251,7 @@ def test_generate_days_invalid_date_range_returns_400(
         return mock_user_id
 
     app.dependency_overrides[get_current_user_id] = override_user
-    app.dependency_overrides[get_supabase_client] = lambda: mock_sb
+    app.dependency_overrides[get_supabase_client] = lambda: DayRpcShim(mock_sb)
     try:
         r = client.post(f"/api/v1/trips/{trip_id}/days/generate")
         assert r.status_code == 400

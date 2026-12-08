@@ -1,5 +1,6 @@
 "use client";
 
+import { safeHttpUrl } from "@/lib/safe-url";
 import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { Label } from "@/components/ui/label";
@@ -369,15 +370,17 @@ export function AddLocationForm({
                   <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                     {googleLink}
                   </span>
-                  <a
-                    href={googleLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="shrink-0 rounded-full p-0.5 text-muted-foreground/50 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-                    aria-label="Open Google Maps link in new tab"
-                  >
-                    <ExternalLink size={12} />
-                  </a>
+                  {safeHttpUrl(googleLink) && (
+                    <a
+                      href={safeHttpUrl(googleLink)!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 rounded-full p-0.5 text-muted-foreground/50 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                      aria-label="Open Google Maps link in new tab"
+                    >
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
                 </div>
               )}
 

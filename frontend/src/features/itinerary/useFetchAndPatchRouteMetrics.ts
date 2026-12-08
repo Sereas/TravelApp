@@ -50,6 +50,7 @@ function patchRouteInItinerary(
                       duration_seconds: segment.duration_seconds,
                       distance_meters: segment.distance_meters,
                       encoded_polyline: segment.encoded_polyline,
+                      estimate_basis: segment.estimate_basis ?? null,
                     })),
                   }
                 : route

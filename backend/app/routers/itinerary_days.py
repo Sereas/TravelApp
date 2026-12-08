@@ -1,11 +1,12 @@
 """Trip days (itinerary) API: list, create, get, update, delete days for a trip."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from backend.app.core.db_errors import db_error_code, guard_violation_http_error
 from backend.app.db.supabase import get_supabase_client
 from backend.app.dependencies import get_current_user_id
 from backend.app.models.schemas import (
@@ -17,6 +18,7 @@ from backend.app.models.schemas import (
     UpdateDayBody,
 )
 from backend.app.routers.trip_ownership import _ensure_resource_chain
+from backend.app.routers.trips import rpc_error_text
 
 logger: structlog.stdlib.BoundLogger = structlog.get_logger("itinerary_days")
 
@@ -58,7 +60,7 @@ def _day_row_to_response(row: dict) -> DayResponse:
 
 
 @router.get("/{trip_id}/days", response_model=list[DayResponse])
-async def list_days(
+def list_days(
     trip_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
     supabase=Depends(get_supabase_client),
@@ -86,49 +88,46 @@ async def list_days(
     response_model=DayResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def create_day(
+def create_day(
     trip_id: UUID,
     body: CreateDayBody,
     user_id: UUID = Depends(get_current_user_id),
     supabase=Depends(get_supabase_client),
 ):
     """
-    Create an itinerary day for a trip. Backend assigns sort_order (append).
-    Requires valid JWT. Trip must exist and be owned by the user; else 404.
+    Create an itinerary day (+ its main option) for a trip. Backend assigns sort_order (append).
+    One atomic RPC: membership check, day insert and main-option insert share a transaction
+    (1 round-trip). Non-members get 404.
     """
-    _ensure_resource_chain(supabase, trip_id, user_id)
-    # Append: max(sort_order) + 1 for this trip
-    max_result = (
-        supabase.table("trip_days")
-        .select("sort_order")
-        .eq("trip_id", str(trip_id))
-        .order("sort_order", desc=True)
-        .limit(1)
-        .execute()
-    )
-    next_order = 0
-    if max_result.data and len(max_result.data) > 0:
-        next_order = int(max_result.data[0].get("sort_order", 0)) + 1
-    row = {
-        "trip_id": str(trip_id),
-        "date": body.date.isoformat() if body.date else None,
-        "sort_order": next_order,
-    }
-    result = supabase.table("trip_days").insert(row).execute()
-    if not result.data or len(result.data) == 0:
+    try:
+        result = supabase.rpc(
+            "create_day_with_main_option",
+            {
+                "p_trip_id": str(trip_id),
+                "p_user_id": str(user_id),
+                "p_date": body.date.isoformat() if body.date else None,
+            },
+        ).execute()
+    except Exception as exc:
+        text = rpc_error_text(exc)
+        if "ACCESS_DENIED" in text or "TRIP_NOT_FOUND" in text:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Resource not found or not owned",
+            ) from exc
+        raise
+    day = result.data
+    if not isinstance(day, dict) or not day.get("day_id"):
         logger.error("day_insert_failed", trip_id=str(trip_id), error_category="db")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to create day; please try again",
         )
-    day = result.data[0]
-    day_id_str = str(day["day_id"])
-    _create_main_option_for_day(supabase, day_id_str)
     logger.info(
         "day_created",
-        day_id=day_id_str,
+        day_id=str(day["day_id"]),
         trip_id=str(trip_id),
-        sort_order=next_order,
+        sort_order=day.get("sort_order"),
     )
     return _day_row_to_response(day)
 
@@ -137,7 +136,7 @@ async def create_day(
     "/{trip_id}/days/reorder",
     response_model=list[DayResponse],
 )
-async def reorder_days(
+def reorder_days(
     trip_id: UUID,
     body: ReorderDaysBody,
     user_id: UUID = Depends(get_current_user_id),
@@ -152,7 +151,7 @@ async def reorder_days(
     _ensure_resource_chain(supabase, trip_id, user_id)
     if not body.day_ids:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="day_ids must not be empty",
         )
     # Ensure all provided ids actually belong to this trip.
@@ -182,7 +181,7 @@ async def reorder_days(
 
 
 @router.get("/{trip_id}/days/{day_id}", response_model=DayResponse)
-async def get_day(
+def get_day(
     trip_id: UUID,
     day_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
@@ -205,7 +204,7 @@ async def get_day(
 
 
 @router.patch("/{trip_id}/days/{day_id}", response_model=DayResponse)
-async def update_day(
+def update_day(
     trip_id: UUID,
     day_id: UUID,
     body: UpdateDayBody,
@@ -219,7 +218,7 @@ async def update_day(
     """
     if not body.model_fields_set:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one field must be provided for update",
         )
     _ensure_resource_chain(supabase, trip_id, user_id)  # RT 1
@@ -242,13 +241,16 @@ async def update_day(
         result = supabase.rpc("update_day_with_option_check", params).execute()  # RT 2
     except Exception as exc:
         detail = str(exc)
+        guard_error = guard_violation_http_error(exc)
+        if guard_error is not None:
+            raise guard_error from None
         if "DAY_NOT_FOUND" in detail:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Day not found"
             ) from exc
         if "INVALID_ACTIVE_OPTION_ID" in detail:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="active_option_id does not belong to this day",
             ) from exc
         raise
@@ -259,7 +261,7 @@ async def update_day(
 
 
 @router.post("/{trip_id}/days/{day_id}/reassign-date", status_code=status.HTTP_204_NO_CONTENT)
-async def reassign_day_date(
+def reassign_day_date(
     trip_id: UUID,
     day_id: UUID,
     body: ReassignDayDateBody,
@@ -276,7 +278,10 @@ async def reassign_day_date(
       to the existing target day (becomes its new main).  Source day keeps
       its original date and promotes the next option to main.
     """
-    _ensure_resource_chain(supabase, trip_id, user_id)
+    # One round-trip proves: caller is a member, day_id is in this trip AND option_id is an
+    # option of that day. Without the option check a member could pass the option id of
+    # ANOTHER trip (ids leak via share links / former membership) and move it into their own.
+    _ensure_resource_chain(supabase, trip_id, user_id, day_id=day_id, option_id=body.option_id)
 
     # Verify the source day exists
     src = (
@@ -290,7 +295,7 @@ async def reassign_day_date(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Day not found")
 
     new_date_str = body.new_date.isoformat()
-    option_id = body.option_id
+    option_id = str(body.option_id)
 
     # How many options does the source day have?
     src_opts = supabase.table("day_options").select("option_id").eq("day_id", str(day_id)).execute()
@@ -341,14 +346,25 @@ async def reassign_day_date(
             # Create a placeholder main option (RPC will bump it to index 2)
             _create_main_option_for_day(supabase, target_day_id)
 
-        supabase.rpc(
-            "move_option_to_day",
-            {
-                "p_option_id": option_id,
-                "p_source_day_id": str(day_id),
-                "p_target_day_id": target_day_id,
-            },
-        ).execute()
+        try:
+            supabase.rpc(
+                "move_option_to_day",
+                {
+                    "p_option_id": option_id,
+                    "p_source_day_id": str(day_id),
+                    "p_target_day_id": target_day_id,
+                },
+            ).execute()
+        except Exception as exc:
+            guard_error = guard_violation_http_error(exc)
+            if guard_error is not None:
+                logger.warning(
+                    "move_option_guard_violation",
+                    trip_id=str(trip_id),
+                    error_code=db_error_code(exc),
+                )
+                raise guard_error from None
+            raise
 
     # Clean up the source day if it's now empty and dateless
     supabase.rpc("delete_empty_dateless_days", {"p_trip_id": str(trip_id)}).execute()
@@ -363,7 +379,7 @@ async def reassign_day_date(
 
 
 @router.delete("/{trip_id}/days/{day_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_day(
+def delete_day(
     trip_id: UUID,
     day_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
@@ -394,7 +410,7 @@ async def delete_day(
     response_model=list[DayResponse],
     status_code=status.HTTP_201_CREATED,
 )
-async def generate_days(
+def generate_days(
     trip_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
     supabase=Depends(get_supabase_client),
@@ -402,109 +418,38 @@ async def generate_days(
     """
     Generate trip days from trip start_date/end_date.
 
-    Idempotent: only creates days for dates not already covered.
-    If all dates are covered, returns existing days without error.
+    One atomic, idempotent RPC (1 round-trip): access check, cleanup of empty dateless
+    days, insert of missing days together with their main option, re-sort by date.
+    Only creates days for dates not already covered; if all are covered, returns the
+    existing days without error.
 
-    - Requires trip to exist and be owned.
+    - 404 when the trip does not exist / the caller is not a member.
     - 400 when dates are missing or invalid.
     """
-    _ensure_resource_chain(supabase, trip_id, user_id)
-    trip_result = (
-        supabase.table("trips")
-        .select("trip_id, start_date, end_date")
-        .eq("trip_id", str(trip_id))
-        .execute()
-    )
-    if not trip_result.data or len(trip_result.data) == 0:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found")
-    trip = trip_result.data[0]
-    start = trip.get("start_date")
-    end = trip.get("end_date")
-    if not start or not end:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Trip must have start_date and end_date to generate days",
-        )
-    if isinstance(start, str):
-        try:
-            start = date.fromisoformat(start)
-        except ValueError:
-            start = None
-    if isinstance(end, str):
-        try:
-            end = date.fromisoformat(end)
-        except ValueError:
-            end = None
-    if not isinstance(start, date) or not isinstance(end, date) or start > end:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid start_date or end_date on trip",
-        )
-    # Clean up empty dateless days before generating
-    supabase.rpc("delete_empty_dateless_days", {"p_trip_id": str(trip_id)}).execute()
-    # Fetch existing days to find which dates are already covered
-    existing_days = (
-        supabase.table("trip_days")
-        .select("day_id, date, sort_order")
-        .eq("trip_id", str(trip_id))
-        .order("sort_order")
-        .execute()
-    )
-    existing_dates: set[str] = set()
-    max_sort_order = -1
-    if existing_days.data:
-        for d in existing_days.data:
-            if d.get("date"):
-                existing_dates.add(d["date"])
-            if d["sort_order"] > max_sort_order:
-                max_sort_order = d["sort_order"]
-    # Build rows only for missing dates
-    rows = []
-    current = start
-    sort_order = max_sort_order + 1
-    while current <= end:
-        iso = current.isoformat()
-        if iso not in existing_dates:
-            rows.append(
-                {
-                    "trip_id": str(trip_id),
-                    "date": iso,
-                    "sort_order": sort_order,
-                }
-            )
-            sort_order += 1
-        current = current + timedelta(days=1)
-    if not rows:
-        # All dates already covered — return existing days
-        result = (
-            supabase.table("trip_days")
-            .select(_TRIP_DAYS_SELECT)
-            .eq("trip_id", str(trip_id))
-            .order("sort_order")
-            .execute()
-        )
-        items = result.data if result.data else []
-        return [_day_row_to_response(r) for r in items]
-    insert_result = supabase.table("trip_days").insert(rows).execute()
-    if not insert_result.data or len(insert_result.data) == 0:
-        logger.error("days_generate_insert_failed", trip_id=str(trip_id), error_category="db")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to generate days; please try again",
-        )
-    for day_row in insert_result.data:
-        _create_main_option_for_day(supabase, str(day_row["day_id"]))
-    # Reorder all days by date so newly inserted days interleave correctly
-    supabase.rpc("reorder_days_by_date", {"p_trip_id": str(trip_id)}).execute()
-    # Fetch back ordered by sort_order
-    result = (
-        supabase.table("trip_days")
-        .select(_TRIP_DAYS_SELECT)
-        .eq("trip_id", str(trip_id))
-        .order("sort_order")
-        .execute()
-    )
-    items = result.data if result.data else []
+    try:
+        result = supabase.rpc(
+            "generate_trip_days",
+            {"p_trip_id": str(trip_id), "p_user_id": str(user_id)},
+        ).execute()
+    except Exception as exc:
+        text = rpc_error_text(exc)
+        if "ACCESS_DENIED" in text or "TRIP_NOT_FOUND" in text:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Resource not found or not owned",
+            ) from exc
+        if "DATES_REQUIRED" in text:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Trip must have start_date and end_date to generate days",
+            ) from exc
+        if "INVALID_RANGE" in text:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid start_date or end_date on trip",
+            ) from exc
+        raise
+    items = result.data if isinstance(result.data, list) else []
     logger.info("days_generated", trip_id=str(trip_id), count=len(items))
     return [_day_row_to_response(r) for r in items]
 
@@ -513,13 +458,17 @@ async def generate_days(
     "/{trip_id}/days/reconcile",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def reconcile_days(
+def reconcile_days(
     trip_id: UUID,
     body: ReconcileDaysBody,
     user_id: UUID = Depends(get_current_user_id),
     supabase=Depends(get_supabase_client),
 ):
     """
+    DEPRECATED: use ``POST /trips/{trip_id}/dates``, which reconciles days and saves the
+    new dates in one transaction. This endpoint is kept for older clients; calling it
+    and then PATCHing the trip is not atomic.
+
     Reconcile days when trip dates change.
 
     Actions:
@@ -532,6 +481,7 @@ async def reconcile_days(
     _ensure_resource_chain(supabase, trip_id, user_id)
 
     trip_id_str = str(trip_id)
+    day_id_strs = [str(d) for d in (body.day_ids or [])]
 
     if body.action == "shift":
         supabase.rpc(
@@ -546,7 +496,7 @@ async def reconcile_days(
     elif body.action == "clear_dates":
         supabase.rpc(
             "reconcile_clear_dates",
-            {"p_trip_id": trip_id_str, "p_day_ids": body.day_ids},
+            {"p_trip_id": trip_id_str, "p_day_ids": day_id_strs},
         ).execute()
         logger.info(
             "days_dates_reconciled",
@@ -556,7 +506,7 @@ async def reconcile_days(
     elif body.action == "delete":
         supabase.rpc(
             "delete_days_batch",
-            {"p_trip_id": trip_id_str, "p_day_ids": body.day_ids},
+            {"p_trip_id": trip_id_str, "p_day_ids": day_id_strs},
         ).execute()
         logger.info(
             "days_deleted",

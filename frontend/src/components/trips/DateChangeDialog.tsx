@@ -15,23 +15,24 @@ import { cn } from "@/lib/utils";
 import type { ItineraryDay } from "@/lib/api";
 import { MapPin } from "lucide-react";
 
-export type DateChangeAction = "shift" | "clear_dates" | "delete" | "per_day";
-
-export interface DateChangeResult {
-  action: DateChangeAction;
-  offsetDays?: number;
-  dayIds?: string[];
-  deleteDayIds?: string[];
-  keepDayIds?: string[];
-}
+/**
+ * What the user chose. Maps 1:1 onto the `reconcile` modes of
+ * POST /trips/{id}/dates ("shift" and "per_day").
+ */
+export type DateChangeResult =
+  | { action: "shift"; offsetDays: number }
+  | { action: "per_day"; deleteDayIds: string[]; keepDayIds: string[] };
 
 interface DateChangeDialogProps {
   open: boolean;
+  /** Cancel / dismiss. Not called after a successful confirm (page closes). */
   onClose: () => void;
+  /** Rejecting keeps the dialog open and shows the error inline. */
   onConfirm: (result: DateChangeResult) => Promise<void>;
   orphanedDays: ItineraryDay[];
-  oldStart: string;
-  oldEnd: string;
+  /** Null when the trip had no dates before this change. */
+  oldStart: string | null;
+  oldEnd: string | null;
   newStart: string;
   newEnd: string;
   canShift: boolean;
@@ -77,6 +78,7 @@ export function DateChangeDialog({
   offsetDays,
 }: DateChangeDialogProps) {
   const [loading, setLoading] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   // Per-day decisions: days with content default to "keep", empty to "delete"
   const [decisions, setDecisions] = useState<Record<string, "keep" | "delete">>(
@@ -111,43 +113,42 @@ export function DateChangeDialog({
     });
   }
 
-  async function handleShift() {
-    setLoading("shift");
+  async function submit(kind: "shift" | "confirm", result: DateChangeResult) {
+    setLoading(kind);
+    setError(null);
     try {
-      await onConfirm({ action: "shift", offsetDays });
-      onClose();
-    } catch {
-      // keep dialog open
+      // The page closes the dialog on success; we only report failures.
+      await onConfirm(result);
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Could not save the new dates. Please try again."
+      );
     } finally {
       setLoading(null);
     }
   }
 
-  async function handleConfirm() {
-    setLoading("confirm");
-    try {
-      const deleteDayIds = Object.entries(decisions)
-        .filter(([, d]) => d === "delete")
-        .map(([id]) => id);
-      const keepDayIds = Object.entries(decisions)
-        .filter(([, d]) => d === "keep")
-        .map(([id]) => id);
+  function handleShift() {
+    void submit("shift", { action: "shift", offsetDays });
+  }
 
-      await onConfirm({
-        action: "per_day",
-        deleteDayIds,
-        keepDayIds,
-      });
-      onClose();
-    } catch {
-      // keep dialog open
-    } finally {
-      setLoading(null);
-    }
+  function handleConfirm() {
+    const deleteDayIds = Object.entries(decisions)
+      .filter(([, d]) => d === "delete")
+      .map(([id]) => id);
+    const keepDayIds = Object.entries(decisions)
+      .filter(([, d]) => d === "keep")
+      .map(([id]) => id);
+    void submit("confirm", { action: "per_day", deleteDayIds, keepDayIds });
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+    <Dialog
+      open={open}
+      onOpenChange={(o) => !o && loading === null && onClose()}
+    >
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -156,15 +157,20 @@ export function DateChangeDialog({
           <DialogDescription asChild>
             <div className="space-y-2 text-sm">
               <p>
-                Your trip is changing from{" "}
-                <strong className="font-medium text-foreground">
-                  {fmtDate(oldStart)}
-                </strong>
-                {" \u2013 "}
-                <strong className="font-medium text-foreground">
-                  {fmtDate(oldEnd)}
-                </strong>
-                {" to "}
+                Your trip is changing{" "}
+                {oldStart && oldEnd && (
+                  <>
+                    from{" "}
+                    <strong className="font-medium text-foreground">
+                      {fmtDate(oldStart)}
+                    </strong>
+                    {" \u2013 "}
+                    <strong className="font-medium text-foreground">
+                      {fmtDate(oldEnd)}
+                    </strong>{" "}
+                  </>
+                )}
+                to{" "}
                 <strong className="font-medium text-foreground">
                   {fmtDate(newStart)}
                 </strong>
@@ -197,7 +203,7 @@ export function DateChangeDialog({
             onClick={handleShift}
           >
             {loading === "shift"
-              ? "Shifting..."
+              ? "Shifting\u2026"
               : `Shift all days by ${offsetDays > 0 ? "+" : ""}${offsetDays} day${Math.abs(offsetDays) !== 1 ? "s" : ""}`}
           </Button>
         )}
@@ -303,6 +309,15 @@ export function DateChangeDialog({
           </div>
         </div>
 
+        {error && (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            {error}
+          </p>
+        )}
+
         <DialogFooter className="flex-row items-center justify-between sm:justify-between">
           <div className="text-xs text-muted-foreground">
             {keepCount > 0 && (
@@ -327,7 +342,7 @@ export function DateChangeDialog({
               onClick={handleConfirm}
               disabled={loading !== null}
             >
-              {loading === "confirm" ? "Saving..." : "Confirm"}
+              {loading === "confirm" ? "Saving\u2026" : "Confirm"}
             </Button>
           </div>
         </DialogFooter>

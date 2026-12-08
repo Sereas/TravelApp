@@ -139,9 +139,9 @@ class _DummySupabase:
         raise AssertionError(f"Preview should not access table {name}")
 
     def rpc(self, name, params=None):
-        if name == "bump_google_usage":
+        if name == "reserve_google_usage":
             m = MagicMock()
-            m.execute.return_value = MagicMock(data=True)
+            m.execute.return_value = MagicMock(data="ok")
             return m
         raise AssertionError(f"Preview should not call RPC {name!r}")
 
@@ -408,7 +408,7 @@ def test_field_masks_contain_autocomplete_session_prefix():
 def test_preview_respects_daily_cap(client: TestClient):
     """The existing /preview handler must check the per-user daily quota.
 
-    When bump_google_usage RPC returns False (user has exceeded 200 preview
+    When reserve_google_usage RPC returns False (user has exceeded 200 preview
     calls today), the handler must return 429 without calling the Places API.
 
     This test validates that the quota guard was wired into the EXISTING preview
@@ -418,12 +418,12 @@ def test_preview_respects_daily_cap(client: TestClient):
 
     user_id = uuid4()
 
-    # Supabase that signals cap exceeded for any bump_google_usage call
+    # Supabase that signals cap exceeded for any reserve_google_usage call
     class _CapExceededSupabase:
         def rpc(self, name, params=None):
-            if name == "bump_google_usage":
+            if name == "reserve_google_usage":
                 m = MagicMock()
-                m.execute.return_value = MagicMock(data=False)
+                m.execute.return_value = MagicMock(data="user_cap")
                 return m
             raise AssertionError(f"Unexpected RPC: {name!r}")
 

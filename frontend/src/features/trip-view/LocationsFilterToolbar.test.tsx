@@ -196,4 +196,25 @@ describe("LocationsFilterToolbar — read-only does NOT render group-by", () => 
       screen.getByRole("button", { name: /group by city/i })
     ).toBeInTheDocument();
   });
+
+  describe("Needs booking pill", () => {
+    it("is shown in normal mode", () => {
+      renderToolbar({ isReadOnly: false });
+      expect(
+        screen.getByRole("radio", { name: /needs booking/i })
+      ).toBeInTheDocument();
+    });
+
+    it("is hidden in read-only mode (public view carries no booking data)", () => {
+      renderToolbar({ isReadOnly: true });
+      expect(
+        screen.queryByRole("radio", { name: /needs booking/i })
+      ).not.toBeInTheDocument();
+      // The other schedule pills remain.
+      expect(screen.getByRole("radio", { name: /^all/i })).toBeInTheDocument();
+      expect(
+        screen.getByRole("radio", { name: /unscheduled/i })
+      ).toBeInTheDocument();
+    });
+  });
 });

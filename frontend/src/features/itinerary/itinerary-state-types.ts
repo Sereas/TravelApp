@@ -30,6 +30,12 @@ export interface ReadOnlyItineraryState {
   itineraryLoading: boolean;
   itineraryError: string | null;
   itineraryActionError: string | null;
+  /**
+   * Replays the failed action. Non-null ONLY for idempotent actions (select
+   * option, reorder/move, set time period, generate days); null/absent means
+   * the UI may offer "Dismiss" but must not offer "Try again".
+   */
+  itineraryActionRetry?: (() => void) | null;
   addDayLoading: boolean;
   generateDaysLoading: boolean;
   createOptionLoading: string | null;
@@ -87,6 +93,19 @@ export interface ItineraryMutations {
     optionId: string,
     locationIds: string[]
   ) => void;
+  /**
+   * Move one stop (keyboard / menu / drag) to a period + position. Writes
+   * order and period in ONE server call. Resolves `true` on success, `false`
+   * when it was a no-op or failed (error + rollback are handled inside).
+   * Optional here so manually-built mutation stubs keep compiling;
+   * `FullItineraryState` (the hook) requires it.
+   */
+  handleMoveOptionLocation?: (
+    dayId: string,
+    optionId: string,
+    olId: string,
+    target: import("@/lib/itinerary-mutations").MoveTarget
+  ) => Promise<boolean>;
   handleRouteCreated: (
     dayId: string,
     optionId: string,
@@ -140,6 +159,10 @@ export interface ItineraryMutations {
  */
 export interface FullItineraryState
   extends ReadOnlyItineraryState, ItineraryMutations {
+  itineraryActionRetry: (() => void) | null;
+  handleMoveOptionLocation: NonNullable<
+    ItineraryMutations["handleMoveOptionLocation"]
+  >;
   getOrphanedDays: (newStart: string, newEnd: string) => ItineraryDay[];
   syncLocationSummary: (
     locationId: string,

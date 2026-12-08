@@ -177,9 +177,9 @@ class _CacheableSupabase:
         raise AssertionError(f"Unexpected table access: {name}")
 
     def rpc(self, name, params=None):
-        if name == "bump_google_usage":
+        if name == "reserve_google_usage":
             m = MagicMock()
-            m.execute.return_value = MagicMock(data=True)
+            m.execute.return_value = MagicMock(data="ok")
             return m
         raise AssertionError(f"Unexpected RPC: {name}")
 
@@ -251,10 +251,10 @@ class TestResolveEndpointCache:
         class _TrackingSupabase(_CacheableSupabase):
             def rpc(self, name, params=None):
                 nonlocal quota_bumped
-                if name == "bump_google_usage":
+                if name == "reserve_google_usage":
                     quota_bumped = True
                     m = MagicMock()
-                    m.execute.return_value = MagicMock(data=True)
+                    m.execute.return_value = MagicMock(data="ok")
                     return m
                 raise AssertionError(f"Unexpected RPC: {name}")
 
@@ -314,9 +314,9 @@ class TestPreviewEndpointCache:
                 raise AssertionError(f"Unexpected table: {name}")
 
             def rpc(self, name, params=None):
-                if name == "bump_google_usage":
+                if name == "reserve_google_usage":
                     m = MagicMock()
-                    m.execute.return_value = MagicMock(data=True)
+                    m.execute.return_value = MagicMock(data="ok")
                     return m
                 raise AssertionError(f"Unexpected RPC: {name}")
 

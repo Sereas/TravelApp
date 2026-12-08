@@ -102,4 +102,79 @@ describe("transport — request()", () => {
       message: "Request failed with status 500",
     });
   });
+  it("keeps a structured detail object and exposes its code", async () => {
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: () =>
+        Promise.resolve({
+          detail: { code: "RECONCILE_REQUIRED", non_empty_day_ids: ["d1"] },
+        }),
+    });
+
+    const err = await request<never>("/api/v1/trips/t/dates").catch(
+      (e: unknown) => e as ApiError
+    );
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(409);
+    expect(err.code).toBe("RECONCILE_REQUIRED");
+    expect(err.detail).toEqual({
+      code: "RECONCILE_REQUIRED",
+      non_empty_day_ids: ["d1"],
+    });
+    // Never "[object Object]"
+    expect(err.message).not.toContain("[object Object]");
+    expect(err.message).toContain("RECONCILE_REQUIRED");
+  });
+
+  it("prefers detail.message for the readable message when present", async () => {
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: () =>
+        Promise.resolve({
+          detail: { code: "X", message: "Dates changed elsewhere" },
+        }),
+    });
+
+    await expect(request("/api/v1/trips")).rejects.toMatchObject({
+      message: "Dates changed elsewhere",
+      code: "X",
+    });
+  });
+
+  it("joins FastAPI validation error arrays into a readable message", async () => {
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: () =>
+        Promise.resolve({
+          detail: [
+            { loc: ["body", "end_date"], msg: "end before start", type: "x" },
+            { loc: ["body", "name"], msg: "too short", type: "y" },
+          ],
+        }),
+    });
+
+    const err = await request<never>("/api/v1/trips").catch(
+      (e: unknown) => e as ApiError
+    );
+    expect(err.message).toBe("end before start; too short");
+    expect(err.code).toBeUndefined();
+  });
+
+  it("string detail keeps working and has no code", async () => {
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: false,
+      status: 404,
+      json: () => Promise.resolve({ detail: "Trip not found" }),
+    });
+
+    const err = await request<never>("/api/v1/trips").catch(
+      (e: unknown) => e as ApiError
+    );
+    expect(err.message).toBe("Trip not found");
+    expect(err.detail).toBe("Trip not found");
+    expect(err.code).toBeUndefined();
+  });
 });

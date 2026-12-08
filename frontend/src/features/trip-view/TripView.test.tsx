@@ -724,3 +724,123 @@ describe("TripView — Phase 3 mobile bottom-sheet sidebar", () => {
     expect(xlTop).toBeNull();
   });
 });
+
+// ===========================================================================
+// TABS — Radix semantics (roving tabindex, arrow keys, disabled "Soon" tabs)
+// ===========================================================================
+
+describe.each([
+  ["edit mode", false],
+  ["read-only mode (shared view)", true],
+])("TripView — trip section tabs keyboard model (%s)", (_name, readOnly) => {
+  function getTabs() {
+    const tablist = screen.getByRole("tablist", { name: /trip sections/i });
+    return {
+      tablist,
+      places: screen.getByRole("tab", { name: /places/i }),
+      itinerary: screen.getByRole("tab", { name: /itinerary/i }),
+      budget: screen.getByRole("tab", { name: /budget/i }),
+      documents: screen.getByRole("tab", { name: /documents/i }),
+    };
+  }
+
+  it("the tablist is a single Tab stop that lands on the active tab", async () => {
+    renderTripView({ readOnly });
+    const { tablist, places, itinerary, budget, documents } = getTabs();
+    // Radix: the list is the one tab stop; every tab is tabindex=-1 and
+    // focus entering the list is forwarded to the active tab.
+    expect(tablist).toHaveAttribute("tabindex", "0");
+    for (const t of [places, itinerary, budget, documents]) {
+      expect(t).toHaveAttribute("tabindex", "-1");
+    }
+    await userEvent.tab(); // back-link / header controls may come first
+    let guard = 0;
+    while (document.activeElement !== places && guard++ < 40) {
+      await userEvent.tab();
+    }
+    expect(places).toHaveFocus();
+    // One more Tab leaves the tablist instead of visiting Itinerary.
+    await userEvent.tab();
+    expect(itinerary).not.toHaveFocus();
+    expect(tablist.contains(document.activeElement)).toBe(false);
+  });
+
+  it("'Soon' tabs are truly disabled", () => {
+    renderTripView({ readOnly });
+    const { budget, documents } = getTabs();
+    expect(budget).toBeDisabled();
+    expect(documents).toBeDisabled();
+    expect(screen.getAllByText("Soon")).toHaveLength(2);
+  });
+
+  it("the rendered panel is the labelled tabpanel for the active tab", () => {
+    renderTripView({ readOnly });
+    const { places } = getTabs();
+    const panel = screen.getByRole("tabpanel");
+    expect(places).toHaveAttribute("aria-controls", panel.id);
+    expect(panel).toHaveAttribute("aria-labelledby", places.id);
+    // Only one tabpanel is mounted (inactive panels stay unmounted).
+    expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
+  });
+
+  it("ArrowRight moves focus to Itinerary and activates it", async () => {
+    renderTripView({ readOnly });
+    const { places, itinerary } = getTabs();
+    places.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(itinerary).toHaveFocus();
+    expect(itinerary).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("itinerary-tab-mock")).toBeInTheDocument();
+    // The Radix panel is THE tabpanel and wraps the itinerary content.
+    expect(screen.getByRole("tabpanel")).toContainElement(
+      screen.getByTestId("itinerary-tab-mock")
+    );
+  });
+
+  it("ArrowRight skips disabled tabs and wraps; ArrowLeft goes back", async () => {
+    renderTripView({ readOnly });
+    const { places, itinerary } = getTabs();
+    places.focus();
+    await userEvent.keyboard("{ArrowRight}"); // -> itinerary
+    await userEvent.keyboard("{ArrowRight}"); // budget/documents skipped -> places
+    expect(places).toHaveFocus();
+    expect(places).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{ArrowLeft}"); // wraps back to itinerary
+    expect(itinerary).toHaveFocus();
+  });
+
+  it("End goes to the last ENABLED tab and Home to the first", async () => {
+    renderTripView({ readOnly });
+    const { places, itinerary, documents } = getTabs();
+    places.focus();
+    await userEvent.keyboard("{End}");
+    expect(itinerary).toHaveFocus();
+    expect(documents).not.toHaveFocus();
+    await userEvent.keyboard("{Home}");
+    expect(places).toHaveFocus();
+  });
+
+  it("clicking a disabled tab does nothing", async () => {
+    renderTripView({ readOnly });
+    const { places, budget } = getTabs();
+    await userEvent.click(budget);
+    expect(places).toHaveAttribute("aria-selected", "true");
+    expect(budget).toHaveAttribute("aria-selected", "false");
+  });
+});
+
+describe("TripView — Needs booking pill", () => {
+  it("is present in edit mode", () => {
+    renderTripView({ readOnly: false });
+    expect(
+      screen.getByRole("radio", { name: /needs booking/i })
+    ).toBeInTheDocument();
+  });
+
+  it("is absent in read-only (shared) mode", () => {
+    renderTripView({ readOnly: true });
+    expect(
+      screen.queryByRole("radio", { name: /needs booking/i })
+    ).not.toBeInTheDocument();
+  });
+});

@@ -1,7 +1,8 @@
 "use client";
 
-import type { MutableRefObject } from "react";
 import type { ItineraryOptionLocation } from "@/lib/api";
+import { normalizeTimePeriod, type TimePeriod } from "@/lib/itinerary-derived";
+import type { RowMove } from "@/lib/itinerary-mutations";
 import { ItineraryLocationRow } from "@/components/itinerary/ItineraryLocationRow";
 import { cn } from "@/lib/utils";
 import { Moon, Sun, Sunrise, Sunset } from "lucide-react";
@@ -16,6 +17,7 @@ interface RouteInfo {
       duration_seconds?: number | null;
       distance_meters?: number | null;
       encoded_polyline?: string | null;
+      estimate_basis?: "departure_now" | null;
     }>;
   };
   idx: number;
@@ -32,8 +34,6 @@ interface ItineraryDayTimelineProps {
   dropId: string | null;
   isPickMode: boolean;
   pickIds: string[];
-  tpOpen: string | null;
-  tpTrigger: MutableRefObject<HTMLDivElement | null>;
   currentOptionId: string | null;
   dayId: string;
   /** The day's date (ISO) — for calendar preselection in booking date pickers. */
@@ -47,13 +47,19 @@ interface ItineraryDayTimelineProps {
   onDropLeave: () => void;
   onToggleExpanded: (locationId: string) => void;
   onInspectLocation: (locationId: string) => void;
-  onToggleTimePicker: (locationId: string) => void;
+  /** Change a stop's time of day. Absence = read-only. */
+  onSetTimePeriod?: (olId: string, period: TimePeriod) => void;
+  /** Move a stop via the row menu / Alt+Arrow. Absence = no move controls. */
+  onMoveLocation?: (olId: string, move: RowMove) => void;
   onRemoveLocation: (
     dayId: string,
     optionId: string,
     locationId: string
   ) => void;
-  onDropAtEnd: (e: React.DragEvent) => void;
+  /** Drop on a section's "end of <period>" zone. */
+  onDropAtEnd: (period: TimePeriod, e: React.DragEvent) => void;
+  /** Drag is over a section's end zone (lets the card highlight it). */
+  onEndZoneDragOver?: (period: TimePeriod, e: React.DragEvent) => void;
   onLocationHover?: (locationId: string | null) => void;
   onSaveNote?: (locationId: string, note: string) => Promise<void>;
   onToggleBooking?: (locationId: string, newStatus: string) => Promise<void>;
@@ -104,8 +110,6 @@ export function ItineraryDayTimeline({
   dropId,
   isPickMode,
   pickIds,
-  tpOpen,
-  tpTrigger,
   currentOptionId,
   dayId,
   dayDate,
@@ -118,9 +122,11 @@ export function ItineraryDayTimeline({
   onDropLeave,
   onToggleExpanded,
   onInspectLocation,
-  onToggleTimePicker,
+  onSetTimePeriod,
+  onMoveLocation,
   onRemoveLocation,
   onDropAtEnd,
+  onEndZoneDragOver,
   onLocationHover,
   onSaveNote,
   onToggleBooking,
@@ -130,9 +136,9 @@ export function ItineraryDayTimeline({
 }: ItineraryDayTimelineProps) {
   if (sorted.length === 0) {
     return (
-      <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground/50">
-        <p className="text-sm text-muted-foreground/50">No stops planned yet</p>
-        <p className="text-xs text-muted-foreground/30">
+      <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
+        <p className="text-sm text-muted-foreground">No stops planned yet</p>
+        <p className="text-xs text-muted-foreground">
           Add places from the unscheduled panel
         </p>
       </div>
@@ -167,7 +173,7 @@ export function ItineraryDayTimeline({
     ...section,
     items: sorted.filter(
       (optionLocation) =>
-        (optionLocation.time_period || "morning") === section.key
+        normalizeTimePeriod(optionLocation.time_period) === section.key
     ),
   })).filter((section) => section.items.length > 0);
 
@@ -183,21 +189,16 @@ export function ItineraryDayTimeline({
                 size={12}
                 className={cn("shrink-0", section.accent)}
               />
-              <span
-                className={cn(
-                  "text-[10px] font-semibold uppercase tracking-widest",
-                  section.accent
-                )}
-              >
+              <span className="text-xs font-semibold uppercase tracking-widest text-foreground/70">
                 {section.displayLabel}
               </span>
-              <span className="text-[10px] text-muted-foreground/50">
+              <span className="text-xs tabular-nums text-foreground/70">
                 {section.items.length}
               </span>
             </div>
 
             <div className="space-y-0">
-              {section.items.map((optionLocation) => {
+              {section.items.map((optionLocation, indexInSection) => {
                 const expanded = expandedId === optionLocation.id;
                 const isDrag = dragId === optionLocation.id;
                 const isDrop = dropId === optionLocation.id && !isDrag;
@@ -223,8 +224,6 @@ export function ItineraryDayTimeline({
                     routeInfos={routeInfos}
                     topConnectorHex={topConnectorHex}
                     bottomConnectorHex={bottomConnectorHex}
-                    timePickerOpenId={tpOpen}
-                    tpTriggerRef={tpTrigger}
                     currentOptionId={currentOptionId}
                     dayId={dayId}
                     calculatingRouteId={calculatingRouteId}
@@ -236,7 +235,12 @@ export function ItineraryDayTimeline({
                     onDropLeave={onDropLeave}
                     onToggleExpanded={onToggleExpanded}
                     onInspectLocation={onInspectLocation}
-                    onToggleTimePicker={onToggleTimePicker}
+                    onSetTimePeriod={onSetTimePeriod}
+                    onMove={onMoveLocation}
+                    positionInPeriod={{
+                      index: indexInSection,
+                      count: section.items.length,
+                    }}
                     onRemoveLocation={onRemoveLocation}
                     onLocationHover={onLocationHover}
                     onSaveNote={onSaveNote}
@@ -249,29 +253,30 @@ export function ItineraryDayTimeline({
                 );
               })}
             </div>
+
+            {dragId && (
+              <div
+                data-testid="timeline-end-drop-zone"
+                data-period={section.key}
+                aria-hidden="true"
+                className={cn(
+                  "mx-9 mt-0.5 h-7 rounded-md border-2 border-dashed transition-colors",
+                  dropId === `__end__:${section.key}`
+                    ? "border-primary bg-primary/10"
+                    : "border-muted-foreground/20"
+                )}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  onEndZoneDragOver?.(section.key, e);
+                }}
+                onDragLeave={onDropLeave}
+                onDrop={(e) => onDropAtEnd(section.key, e)}
+              />
+            )}
           </section>
         );
       })}
-
-      {dragId && (
-        <div
-          data-testid="timeline-end-drop-zone"
-          role="listitem"
-          aria-label="Drop here to move to end of list"
-          className={cn(
-            "mx-9 mt-0.5 h-7 rounded-md border-2 border-dashed transition-colors",
-            dropId === "__end__"
-              ? "border-primary bg-primary/10"
-              : "border-muted-foreground/20"
-          )}
-          onDragOver={(e) => {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = "move";
-          }}
-          onDragLeave={onDropLeave}
-          onDrop={onDropAtEnd}
-        />
-      )}
     </div>
   );
 }

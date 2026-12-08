@@ -17,6 +17,8 @@ export type ImportSSEEvent =
       imported: Array<{ name: string; status: string; detail: string | null }>;
       existing: Array<{ name: string; status: string; detail: string | null }>;
       failed: Array<{ name: string; status: string; detail: string | null }>;
+      /** True when the daily Google lookup limit stopped the import early. */
+      quota_exhausted?: boolean;
     }
   | { event: "error"; message: string };
 
@@ -27,6 +29,40 @@ export interface Trip {
   end_date: string | null;
   role?: string | null;
 }
+
+/** How the server should treat out-of-range days when trip dates change (C3). */
+export type TripDatesReconcileMode = "auto" | "shift" | "per_day";
+
+/** Body for POST /api/v1/trips/{id}/dates (atomic, owner only). */
+export interface ChangeTripDatesBody {
+  /** Dates the client currently shows (compare-and-swap guard). */
+  expected_start_date: string | null;
+  expected_end_date: string | null;
+  /** New dates. */
+  start_date: string | null;
+  end_date: string | null;
+  /** Defaults to "auto" on the server. */
+  reconcile?: TripDatesReconcileMode;
+  /** "shift" only. */
+  offset_days?: number | null;
+  /** "per_day" only. `keep_day_ids` get their date cleared ("date pending"). */
+  delete_day_ids?: string[];
+  keep_day_ids?: string[];
+  /** Defaults to false on the server. */
+  generate_missing_days?: boolean;
+}
+
+export interface ChangeTripDatesResponse {
+  /** "unchanged" = stored dates already equal the requested ones. */
+  status: "applied" | "unchanged";
+  trip: Trip;
+}
+
+/** 409 detail codes returned by POST /trips/{id}/dates. */
+export type TripDatesErrorCode =
+  | "TRIP_DATES_CONFLICT"
+  | "RECONCILE_REQUIRED"
+  | "RECONCILE_STALE";
 
 export interface TripMember {
   id: string;
@@ -139,6 +175,8 @@ export interface RouteSegmentSummary {
   duration_seconds: number | null;
   distance_meters: number | null;
   encoded_polyline: string | null;
+  /** C5: "departure_now" for transit estimates computed for leaving now. */
+  estimate_basis?: "departure_now" | null;
 }
 
 export interface ItineraryOptionRoute {
@@ -237,6 +275,9 @@ export interface RouteSegmentResponse {
   error_message: string | null;
   provider_http_status: number | null;
   next_retry_at: string | null;
+  /** C5: non-null for transit only. */
+  estimate_basis?: "departure_now" | null;
+  calculated_at?: string | null;
 }
 
 export interface RouteWithSegmentsResponse extends RouteResponse {
@@ -261,33 +302,67 @@ export interface SharedTripInfo {
   end_date: string | null;
 }
 
-export interface SharedLocationSummary {
+/**
+ * Public (unauthenticated) location shape — contract C1. Booking data,
+ * `requires_booking`, `google_place_id`, `created_by` and added-by emails are
+ * never part of it. Keys the API omits (nulls) are optional here; treat a
+ * missing key as null.
+ */
+export interface PublicLocation {
   id: string;
   name: string;
-  city: string | null;
-  address: string | null;
-  google_link: string | null;
-  category: string | null;
-  note: string | null;
-  working_hours: string | null;
-  useful_link: string | null;
-  requires_booking: string | null;
-  latitude: number | null;
-  longitude: number | null;
-  image_url: string | null;
-  user_image_url: string | null;
-  user_image_crop: ImageCropData | null;
-  attribution_name: string | null;
-  attribution_uri: string | null;
-  booking_status: string | null;
-  booking_time: string | null;
-  booking_confirmation_code: string | null;
+  city?: string | null;
+  address?: string | null;
+  google_link?: string | null;
+  category?: string | null;
+  note?: string | null;
+  working_hours?: string | null;
+  useful_link?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  image_url?: string | null;
+  user_image_url?: string | null;
+  user_image_crop?: ImageCropData | null;
+  attribution_name?: string | null;
+  attribution_uri?: string | null;
+}
+
+/** @deprecated Use `PublicLocation`. */
+export type SharedLocationSummary = PublicLocation;
+
+export interface SharedOptionLocation {
+  id: string;
+  location_id: string;
+  sort_order: number;
+  time_period: string;
+  location: PublicLocation;
+}
+
+export interface SharedItineraryOption {
+  id: string;
+  option_index: number;
+  starting_city?: string | null;
+  ending_city?: string | null;
+  locations: SharedOptionLocation[];
+  routes?: ItineraryOptionRoute[];
+}
+
+export interface SharedItineraryDay {
+  id: string;
+  date?: string | null;
+  sort_order: number;
+  active_option_id?: string | null;
+  options: SharedItineraryOption[];
+}
+
+export interface SharedItinerary {
+  days: SharedItineraryDay[];
 }
 
 export interface SharedTripData {
   trip: SharedTripInfo;
-  locations: SharedLocationSummary[];
-  itinerary: ItineraryResponse;
+  locations: PublicLocation[];
+  itinerary: SharedItinerary;
 }
 
 /**

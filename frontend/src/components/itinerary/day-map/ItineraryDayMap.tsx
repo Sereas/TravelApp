@@ -743,8 +743,14 @@ export function ItineraryDayMap({
       mapContainer.removeEventListener("mouseleave", handleContainerMouseLeave);
       map.off("move", handleMapMove);
       markerTeardowns.forEach((fn) => fn());
-      roots.forEach((r) => r.unmount());
-      popupRoots.forEach((r) => r?.unmount());
+      // React forbids synchronously unmounting a root while another render is
+      // in progress (effect cleanups can run inside the parent's render/commit).
+      // Defer to a macrotask; these roots are owned by this effect run only
+      // (each run creates fresh roots on fresh elements), so nothing reuses them.
+      setTimeout(() => {
+        roots.forEach((r) => r.unmount());
+        popupRoots.forEach((r) => r?.unmount());
+      }, 0);
       labelMarkers.forEach((m) => m.remove());
       if (mapRef.current) {
         mapRef.current.remove();

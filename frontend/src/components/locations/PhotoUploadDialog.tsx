@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { ApiError } from "@/lib/api/transport";
 import type { ImageCropData } from "@/lib/api/types";
 
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -211,9 +212,15 @@ export function PhotoUploadDialog({
       await onUpload(resized, cropData);
       onOpenChange(false);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Upload failed. Please try again."
-      );
+      if (err instanceof ApiError && err.status === 413) {
+        setError("This image is too large. Choose a smaller one (max 5 MB).");
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Upload failed. Please try again."
+        );
+      }
     } finally {
       setUploading(false);
     }

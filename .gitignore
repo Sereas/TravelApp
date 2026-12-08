@@ -77,3 +77,9 @@ node_modules/
 # MCP tool state
 .playwright-mcp/
 supabase/.temp/
+
+# Next.js regenerates this on every dev/build
+frontend/next-env.d.ts
+
+# Ad-hoc screenshots at the repo root
+/*.png

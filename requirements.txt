@@ -1,39 +1,48 @@
 # Full deps for local dev and CI. Production Docker image uses requirements-prod.txt.
 # FastAPI and server
-fastapi>=0.104.0
-uvicorn[standard]>=0.24.0
+fastapi>=0.165.2
+uvicorn[standard]>=0.56.0
 
 # Authentication and JWT
-PyJWT[crypto]>=2.8.0
+PyJWT[crypto]>=2.15.1
 
 # Request handling
-python-multipart>=0.0.6
+python-multipart>=0.0.34
+
+# Transitive, pinned here only as security floors so a fresh resolve cannot pick
+# a version with known advisories (FastAPI/requests would otherwise allow older ones).
+starlette>=1.10.0
+urllib3>=2.8.0
+requests>=2.34.2
 
 # Data validation
-pydantic[email]>=2.5.0
+pydantic[email]>=2.12.5
 
 # Supabase integration
-supabase>=2.0.0
+supabase>=2.27.0
 
 # Environment variables
-python-dotenv>=1.0.0
+python-dotenv>=1.2.1
 
 # Structured logging
-structlog>=24.1.0
+structlog>=25.5.0
 
 # Rate limiting
 slowapi>=0.1.9
 
 # Testing
-pytest>=7.4.0
-pytest-asyncio>=0.21.0
+pytest>=9.0.2
+pytest-asyncio>=1.3.0
 
 # Browser automation (Google list scraping). Pip installs the driver only; browsers
 # are separate. After pip install -r requirements.txt, run once per machine/venv:
 #   playwright install chromium
 # (use .venv/bin/playwright if the CLI is not on PATH)
-playwright>=1.40.0
+playwright>=1.58.0
+
+# Image decode/re-encode for user photo uploads (strips EXIF/GPS). Wheels bundle libjpeg/libwebp.
+pillow>=13.0.0
 
 # Linting and formatting
-ruff>=0.9.0
+ruff>=0.15.4
 

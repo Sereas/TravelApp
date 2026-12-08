@@ -1,13 +1,16 @@
 """Option-locations (itinerary) API: list, add, update, delete, batch-add for an option."""
 
+from typing import Annotated
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
 
+from backend.app.core.db_errors import db_error_code, guard_violation_http_error
 from backend.app.db.supabase import get_supabase_client
 from backend.app.dependencies import get_current_user_id
 from backend.app.models.schemas import (
+    MAX_BATCH_OPTION_LOCATIONS,
     AddOptionLocationBody,
     OptionLocationResponse,
     ReorderOptionLocationsBody,
@@ -62,11 +65,23 @@ def _ensure_location_in_trip(supabase, trip_id: UUID, location_id: UUID) -> None
         )
 
 
+def _raise_guard_violation(exc: Exception, trip_id: UUID) -> None:
+    """Turn a DB cross-trip guard into a generic 400; unknown errors return to the caller."""
+    guard_error = guard_violation_http_error(exc, detail="Location does not belong to this trip")
+    if guard_error is not None:
+        logger.warning(
+            "option_location_guard_violation",
+            trip_id=str(trip_id),
+            error_code=db_error_code(exc),
+        )
+        raise guard_error from None
+
+
 @router.get(
     "/{trip_id}/days/{day_id}/options/{option_id}/locations",
     response_model=list[OptionLocationResponse],
 )
-async def list_option_locations(
+def list_option_locations(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,
@@ -119,7 +134,7 @@ async def list_option_locations(
     response_model=OptionLocationResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def add_location_to_option(
+def add_location_to_option(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,
@@ -141,7 +156,11 @@ async def add_location_to_option(
         "sort_order": body.sort_order,
         "time_period": body.time_period,
     }
-    result = supabase.table("option_locations").insert(row).execute()
+    try:
+        result = supabase.table("option_locations").insert(row).execute()
+    except Exception as exc:
+        _raise_guard_violation(exc, trip_id)
+        raise
     if not result.data or len(result.data) == 0:
         logger.error(
             "option_location_insert_failed",
@@ -180,7 +199,7 @@ async def add_location_to_option(
     "/{trip_id}/days/{day_id}/options/{option_id}/locations/reorder",
     response_model=list[OptionLocationResponse],
 )
-async def reorder_option_locations(
+def reorder_option_locations(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,
@@ -191,13 +210,15 @@ async def reorder_option_locations(
     """
     Reorder locations within an option. Body: ordered list of ol_ids (option_locations.id).
     Backend sets sort_order to 0, 1, 2, … by position.
-    422 if any id not in this option or duplicate ol_id.
+    Optional ``time_periods`` ({ol_id: period}) is written in the same atomic RPC, so a
+    stop moved into another time period gets its new order and period together.
+    422 if any id not in this option, duplicate ol_id, or a time_periods key/value is invalid.
     """
     _ensure_resource_chain(supabase, trip_id, user_id, day_id=day_id, option_id=option_id)
     option_id_str = str(option_id)
     if not body.ol_ids:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="ol_ids must not be empty",
         )
     seen: set[str] = set()
@@ -205,7 +226,7 @@ async def reorder_option_locations(
         oid_str = str(oid)
         if oid_str in seen:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Duplicate ol_id in ol_ids",
             )
         seen.add(oid_str)
@@ -216,13 +237,26 @@ async def reorder_option_locations(
     current_ids = {str(r["id"]) for r in (current.data or [])}
     if seen != current_ids:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="ol_ids must match exactly the option_locations in this option",
         )
-    supabase.rpc(
-        "reorder_option_locations",
-        {"p_option_id": option_id_str, "p_ol_ids": [str(oid) for oid in body.ol_ids]},
-    ).execute()
+    rpc_params: dict[str, object] = {
+        "p_option_id": option_id_str,
+        "p_ol_ids": [str(oid) for oid in body.ol_ids],
+    }
+    if body.time_periods:
+        # Every key is one of ol_ids (schema validator) and ol_ids == this option's rows (above).
+        rpc_params["p_time_periods"] = {str(k): v for k, v in body.time_periods.items()}
+    try:
+        supabase.rpc("reorder_option_locations", rpc_params).execute()
+    except Exception as exc:
+        text = str(getattr(exc, "message", "") or "") + " " + str(exc)
+        if "INVALID_TIME_PERIOD" in text or "OPTION_LOCATION_NOT_IN_OPTION" in text:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="time_periods contains an invalid period or an id outside this option",
+            ) from exc
+        raise
     result = (
         supabase.table("option_locations")
         .select(_OPTION_LOCATIONS_SELECT)
@@ -257,7 +291,7 @@ async def reorder_option_locations(
     "/{trip_id}/days/{day_id}/options/{option_id}/locations/{ol_id}",
     response_model=OptionLocationResponse,
 )
-async def update_option_location(
+def update_option_location(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,
@@ -279,7 +313,7 @@ async def update_option_location(
     """
     if not body.model_fields_set:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one field must be provided for update",
         )
     update_data: dict[str, object] = {}
@@ -289,7 +323,7 @@ async def update_option_location(
         update_data["time_period"] = body.time_period
     if not update_data:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one field must be provided for update",
         )
     _ensure_resource_chain(supabase, trip_id, user_id, day_id=day_id, option_id=option_id)  # RT 1
@@ -332,7 +366,7 @@ async def update_option_location(
     "/{trip_id}/days/{day_id}/options/{option_id}/locations/{ol_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def remove_location_from_option(
+def remove_location_from_option(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,
@@ -378,11 +412,11 @@ async def remove_location_from_option(
     response_model=list[OptionLocationResponse],
     status_code=status.HTTP_201_CREATED,
 )
-async def batch_add_locations_to_option(
+def batch_add_locations_to_option(
     trip_id: UUID,
     day_id: UUID,
     option_id: UUID,
-    body: list[AddOptionLocationBody],
+    body: Annotated[list[AddOptionLocationBody], Body(max_length=MAX_BATCH_OPTION_LOCATIONS)],
     user_id: UUID = Depends(get_current_user_id),
     supabase=Depends(get_supabase_client),
 ):
@@ -393,7 +427,7 @@ async def batch_add_locations_to_option(
     """
     if not body:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one option-location required",
         )
     _ensure_resource_chain(supabase, trip_id, user_id, day_id=day_id, option_id=option_id)
@@ -418,15 +452,19 @@ async def batch_add_locations_to_option(
             detail="Location does not belong to this trip",
         )
     # Batch insert via RPC (single DB call)
-    rpc_result = supabase.rpc(
-        "batch_insert_option_locations",
-        {
-            "p_option_id": option_id_str,
-            "p_location_ids": location_ids_to_add,
-            "p_sort_orders": [item.sort_order for item in body],
-            "p_time_periods": [item.time_period for item in body],
-        },
-    ).execute()
+    try:
+        rpc_result = supabase.rpc(
+            "batch_insert_option_locations",
+            {
+                "p_option_id": option_id_str,
+                "p_location_ids": location_ids_to_add,
+                "p_sort_orders": [item.sort_order for item in body],
+                "p_time_periods": [item.time_period for item in body],
+            },
+        ).execute()
+    except Exception as exc:
+        _raise_guard_violation(exc, trip_id)
+        raise
     if not rpc_result.data or len(rpc_result.data) == 0:
         logger.error(
             "option_locations_batch_insert_failed",

@@ -3,6 +3,13 @@
 Hybrid approach: renders the list page in headless Chromium to extract
 clean place names from the DOM and reliable coordinates from Google's
 internal ``getlist`` endpoint.
+
+Bounds (A4): a process-wide concurrency limit (``SCRAPER_MAX_CONCURRENCY``),
+an overall wall-clock timeout (``SCRAPER_TIMEOUT_SECONDS``), a cap on the
+number of places returned (``LIST_IMPORT_MAX_ITEMS``) and an in-browser egress
+filter that aborts every request to a non-Google host plus image/font/media
+requests. The filter is defence in depth; the real network boundary for the
+browser belongs at the worker/container level (see deployment notes).
 """
 
 from __future__ import annotations
@@ -16,8 +23,11 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 import structlog
 
 from backend.app.clients.google_places import GoogleListParseError
+from backend.app.core.config import get_settings
+from backend.app.core.db_errors import error_log_fields
 from backend.app.utils.url_validation import (
     URLValidationError,
+    is_allowed_navigation_host,
     validate_google_maps_url,
 )
 
@@ -88,6 +98,64 @@ _USER_AGENT = (
 )
 
 
+# Egress filter -------------------------------------------------------------
+
+# Resource types the scrape never needs (names come from DOM text, coordinates
+# from the getlist fetch). Aborting them also cuts bandwidth and fingerprinting.
+_BLOCKED_RESOURCE_TYPES = frozenset({"image", "font", "media"})
+# Hosts allowed in addition to url_validation.is_allowed_navigation_host
+# (google.com, googleapis.com, gstatic.com, googleusercontent.com, goo.gl and
+# their subdomains): Google's image CDN.
+_EXTRA_ALLOWED_SUFFIXES = (".ggpht.com",)
+_EXTRA_ALLOWED_EXACT = frozenset({"ggpht.com"})
+
+
+def _is_allowed_host(hostname: str) -> bool:
+    hostname = (hostname or "").lower().rstrip(".")
+    if not hostname:
+        return False
+    if hostname in _EXTRA_ALLOWED_EXACT or hostname.endswith(_EXTRA_ALLOWED_SUFFIXES):
+        return True
+    return is_allowed_navigation_host(hostname)
+
+
+async def _restrict_egress(route) -> None:
+    """Playwright route handler: only Google hosts, no images/fonts/media."""
+    request = route.request
+    if request.resource_type in _BLOCKED_RESOURCE_TYPES:
+        await route.abort()
+        return
+    parsed = urlparse(request.url)
+    if parsed.scheme in ("http", "https", "ws", "wss") and not _is_allowed_host(
+        parsed.hostname or ""
+    ):
+        logger.warning(
+            "scraper_blocked_request",
+            host=parsed.hostname,
+            resource_type=request.resource_type,
+        )
+        await route.abort()
+        return
+    await route.continue_()
+
+
+def _cap_places(places: list[ScrapedPlace], max_items: int) -> list[ScrapedPlace]:
+    if len(places) > max_items:
+        logger.warning("google_list_truncated", found=len(places), kept=max_items)
+        return places[:max_items]
+    return places
+
+
+_scraper_semaphore: asyncio.Semaphore | None = None
+
+
+def _get_semaphore(limit: int) -> asyncio.Semaphore:
+    global _scraper_semaphore
+    if _scraper_semaphore is None:
+        _scraper_semaphore = asyncio.Semaphore(limit)
+    return _scraper_semaphore
+
+
 @dataclass
 class ScrapedPlace:
     """A place extracted from a Google Maps shared list."""
@@ -113,13 +181,38 @@ class GoogleListScraper:
     async def extract_places(self, list_url: str) -> list[ScrapedPlace]:
         """Return scraped places with names and coordinates.
 
-        Raises ``GoogleListParseError`` on CAPTCHA, empty results, or failure.
+        Raises ``GoogleListParseError`` on CAPTCHA, empty results, timeout, or
+        failure. At most ``SCRAPER_MAX_CONCURRENCY`` scrapes run at once in this
+        process; the whole call (queueing included) is bounded by
+        ``SCRAPER_TIMEOUT_SECONDS``.
         """
         # Layer 2: pre-navigation URL validation (defense in depth)
         try:
             list_url = validate_google_maps_url(list_url)
         except URLValidationError as exc:
             raise GoogleListParseError(f"Invalid URL: {exc}") from exc
+
+        settings = get_settings()
+        timeout = settings.scraper_timeout_seconds
+        semaphore = _get_semaphore(settings.scraper_max_concurrency)
+        started = asyncio.get_running_loop().time()
+        try:
+            await asyncio.wait_for(semaphore.acquire(), timeout=timeout)
+        except TimeoutError as exc:
+            raise GoogleListParseError(
+                "Failed to scrape Google Maps list: scraper is busy, try again shortly"
+            ) from exc
+        try:
+            remaining = max(0.001, timeout - (asyncio.get_running_loop().time() - started))
+            return await asyncio.wait_for(self._extract_places_inner(list_url), timeout=remaining)
+        except TimeoutError as exc:
+            raise GoogleListParseError(
+                f"Failed to scrape Google Maps list: timed out after {timeout}s"
+            ) from exc
+        finally:
+            semaphore.release()
+
+    async def _extract_places_inner(self, list_url: str) -> list[ScrapedPlace]:
 
         try:
             from playwright.async_api import async_playwright
@@ -138,6 +231,8 @@ class GoogleListScraper:
                         locale="en-US",
                         extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
                     )
+                    # Egress filter: Google hosts only, no images/fonts/media.
+                    await ctx.route("**/*", _restrict_egress)
                     page = await ctx.new_page()
 
                     await page.goto(list_url, wait_until="domcontentloaded", timeout=30000)
@@ -200,7 +295,10 @@ class GoogleListScraper:
                     coords = await self._fetch_getlist_coords(page)
 
                     # Step 3: Pair names, notes, and coordinates
-                    places = _pair_names_coords_notes(names, coords, notes)
+                    places = _cap_places(
+                        _pair_names_coords_notes(names, coords, notes),
+                        get_settings().list_import_max_items,
+                    )
 
                     if not places:
                         raise GoogleListParseError(
@@ -334,7 +432,9 @@ class GoogleListScraper:
                 getlist_url,
             )
         except Exception as exc:
-            logger.warning("getlist_fetch_failed", error=str(exc), error_category="external_api")
+            logger.warning(
+                "getlist_fetch_failed", error_category="external_api", **error_log_fields(exc)
+            )
             return []
 
         return _parse_coords_from_getlist(resp_text)

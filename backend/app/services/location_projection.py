@@ -9,6 +9,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from backend.app.models.schemas import BookingSummary, LocationSummary
+from backend.app.utils.safe_url import safe_attribution_uri
 
 # ---------------------------------------------------------------------------
 # Single canonical column list for LocationSummary projections
@@ -111,7 +112,9 @@ def enrich_locations_with_photos(supabase, locations_by_id: dict[str, dict]) -> 
         photo_row = photo_map.get(loc.get("google_place_id") or "")
         loc["image_url"] = photo_row["photo_url"] if photo_row else None
         loc["attribution_name"] = photo_row.get("attribution_name") if photo_row else None
-        loc["attribution_uri"] = photo_row.get("attribution_uri") if photo_row else None
+        loc["attribution_uri"] = (
+            safe_attribution_uri(photo_row.get("attribution_uri")) if photo_row else None
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +159,7 @@ def build_location_summary(row: dict | None, location_id: str) -> LocationSummar
         image_url=row.get("image_url"),
         user_image_url=row.get("user_image_url"),
         attribution_name=row.get("attribution_name"),
-        attribution_uri=row.get("attribution_uri"),
+        attribution_uri=safe_attribution_uri(row.get("attribution_uri")),
         latitude=row.get("latitude"),
         longitude=row.get("longitude"),
         booking=booking,

@@ -274,4 +274,34 @@ describe("useFetchAndPatchRouteMetrics", () => {
     expect(route?.segments).toHaveLength(1);
     expect(route?.segments![0].encoded_polyline).toBe("abc123");
   });
+
+  it("preserves estimate_basis on patched segments (null when absent)", async () => {
+    const routeData = makeRouteWithSegments();
+    routeData.segments![0] = {
+      ...routeData.segments![0],
+      estimate_basis: "departure_now",
+    };
+    mockGetRouteWithSegments.mockResolvedValue(routeData);
+
+    let currentItinerary: ItineraryResponse | null = makeItinerary();
+    const setItinerary = vi.fn(
+      (
+        updater: (prev: ItineraryResponse | null) => ItineraryResponse | null
+      ) => {
+        currentItinerary = updater(currentItinerary);
+      }
+    );
+    const isMountedRef = { current: true };
+    const { result } = renderHook(() =>
+      useFetchAndPatchRouteMetrics(setItinerary, vi.fn(), vi.fn(), isMountedRef)
+    );
+
+    await act(async () => {
+      result.current.fetchAndPatch("trip-1", "day-1", "opt-1", "route-1");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(
+      currentItinerary?.days[0].options[0].routes[0].segments![0].estimate_basis
+    ).toBe("departure_now");
+  });
 });

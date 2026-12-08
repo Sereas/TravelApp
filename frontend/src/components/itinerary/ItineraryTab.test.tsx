@@ -203,13 +203,69 @@ describe("ItineraryTab — props-split contract", () => {
       { itineraryState: makeReadOnlyItineraryState(sampleItinerary) },
       { readOnly: true }
     );
-    // The day rail should be present. The ItineraryDayRail renders each day
-    // using some accessible text derived from the date or sort order.
-    // We assert the tabpanel is present (not loading or error).
-    const panel = screen.getByRole("tabpanel", {
-      name: /itinerary/i,
-    });
-    expect(panel).toBeInTheDocument();
+    // The itinerary content is present (not loading or error).
+    expect(
+      screen.getByRole("region", { name: /^itinerary$/i })
+    ).toBeInTheDocument();
+  });
+
+  it("does not declare its own tabpanel (TripView's Radix Tabs content provides it)", () => {
+    const { container } = renderItineraryTab(
+      { itineraryState: makeReadOnlyItineraryState(sampleItinerary) },
+      { readOnly: true }
+    );
+    expect(screen.queryByRole("tabpanel")).not.toBeInTheDocument();
+    expect(container.querySelector("#tab-panel-itinerary")).toBeNull();
+    expect(
+      container.querySelector("[aria-labelledby='tab-itinerary']")
+    ).toBeNull();
+  });
+});
+
+describe("ItineraryTab — action error banner (U2)", () => {
+  function withError(extra: Record<string, unknown>) {
+    return {
+      ...makeReadOnlyItineraryState(sampleItinerary),
+      itineraryActionError: "Couldn't save the order",
+      clearItineraryActionError: vi.fn(),
+      ...extra,
+    };
+  }
+
+  it("offers only Dismiss (which clears) when the failed action has no replay", async () => {
+    const state = withError({ itineraryActionRetry: null });
+    renderItineraryTab({ itineraryState: state });
+    expect(screen.getByText("Couldn't save the order")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /try again/i })
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(state.clearItineraryActionError).toHaveBeenCalledOnce();
+  });
+
+  it("'Try again' replays the action (it does not just clear the message)", async () => {
+    const retry = vi.fn();
+    const state = withError({ itineraryActionRetry: retry });
+    renderItineraryTab({ itineraryState: state });
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    expect(retry).toHaveBeenCalledOnce();
+    expect(state.clearItineraryActionError).not.toHaveBeenCalled();
+    // Dismiss is still available alongside it
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+});
+
+describe("ItineraryTab — move wiring", () => {
+  it("passes handleMoveOptionLocation through to the day card (grip menu is present)", () => {
+    const mutations = {
+      ...makeItineraryMutations(),
+      handleMoveOptionLocation: vi.fn().mockResolvedValue(true),
+    };
+    renderItineraryTab({ itineraryMutations: mutations });
+    // Edit mode renders at least one reorder grip when the day has stops.
+    expect(
+      screen.queryAllByRole("button", { name: /^reorder /i }).length
+    ).toBeGreaterThan(0);
   });
 });
 

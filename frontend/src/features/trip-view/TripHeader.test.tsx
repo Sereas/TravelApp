@@ -163,15 +163,78 @@ describe("TripHeader — read-only mode", () => {
 });
 
 describe("TripHeader — progress indicator", () => {
-  it("renders progress when itinerary has days with planned locations", () => {
+  it("renders 'Days with stops' label and 'N of M' value", () => {
     renderHeader({ itinerary: sampleItinerary });
-    // progress shows "1/1 days" or similar
-    expect(screen.getByText(/\d+\/\d+ days/i)).toBeInTheDocument();
+    expect(screen.getByText("Days with stops")).toBeInTheDocument();
+    expect(screen.getByText(/^\d+ of \d+$/)).toBeInTheDocument();
+    expect(screen.queryByText(/\d+\/\d+ days/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Progress")).not.toBeInTheDocument();
   });
 
   it("does NOT render progress when itinerary has no days", () => {
     renderHeader({ itinerary: emptyItinerary });
-    expect(screen.queryByText(/\d+\/\d+ days/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("Days with stops")).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("uses text-xs (not 10px) for the label", () => {
+    renderHeader({ itinerary: sampleItinerary });
+    const label = screen.getByText("Days with stops");
+    expect(label.className).toContain("text-xs");
+    expect(label.className).not.toContain("text-[10px]");
+  });
+
+  describe("counts the selected option, not any option", () => {
+    const loc = sampleItinerary.days[0].options[0].locations[0];
+    const opt = (id: string, index: number, withStop: boolean) => ({
+      id,
+      option_index: index,
+      starting_city: null,
+      ending_city: null,
+      created_by: null,
+      created_at: null,
+      locations: withStop ? [loc] : [],
+      routes: [],
+    });
+    const day = (
+      id: string,
+      options: ReturnType<typeof opt>[],
+      active?: string
+    ) => ({
+      id,
+      date: null,
+      sort_order: 0,
+      created_at: null,
+      active_option_id: active ?? null,
+      options,
+    });
+
+    it("a day whose only stops are in a NON-selected option is not counted", () => {
+      const itinerary = {
+        days: [
+          // main plan empty, alternative has stops; main is selected -> 0
+          day("d1", [opt("a", 1, false), opt("b", 2, true)]),
+          // alternative selected via active_option_id, has stops -> counted
+          day("d2", [opt("c", 1, false), opt("d", 2, true)], "d"),
+          // main selected with stops -> counted
+          day("d3", [opt("e", 1, true)]),
+        ],
+      } as unknown as typeof sampleItinerary;
+      renderHeader({ itinerary });
+      expect(screen.getByText("2 of 3")).toBeInTheDocument();
+      const bar = screen.getByRole("progressbar", { name: "Days with stops" });
+      expect(bar).toHaveAttribute("aria-valuenow", "67");
+      expect(bar).toHaveAttribute("aria-valuemin", "0");
+      expect(bar).toHaveAttribute("aria-valuemax", "100");
+    });
+
+    it("a day with no options counts as not planned", () => {
+      const itinerary = {
+        days: [day("d1", [])],
+      } as unknown as typeof sampleItinerary;
+      renderHeader({ itinerary });
+      expect(screen.getByText("0 of 1")).toBeInTheDocument();
+    });
   });
 });
 

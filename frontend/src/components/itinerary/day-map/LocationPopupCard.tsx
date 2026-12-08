@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { safeHttpUrl } from "@/lib/safe-url";
 import { CATEGORY_META, type CategoryKey } from "@/lib/location-constants";
 
 // Max note length — must match backend `_LOCATION_NOTE_MAX` in schemas.py.
@@ -95,6 +96,8 @@ export function LocationPopupCard({
   onSaveNote,
   onDelete,
 }: LocationPopupCardProps) {
+  const safeUsefulLink = safeHttpUrl(useful_link);
+  const safeGoogleLink = safeHttpUrl(google_link);
   const [noteExpanded, setNoteExpanded] = useState(false);
   const [editingNote, setEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState(note ?? "");
@@ -459,25 +462,25 @@ export function LocationPopupCard({
         )}
 
         {/* ── Links ── */}
-        {(useful_link || google_link) && (
+        {(safeUsefulLink || safeGoogleLink) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {useful_link && (
+            {safeUsefulLink && (
               <a
-                href={useful_link}
+                href={safeUsefulLink}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-[11px] text-primary transition-colors hover:text-primary-strong"
               >
                 <Link2 size={10} className="shrink-0" />
                 <span className="max-w-[140px] truncate">
-                  {domainFromUrl(useful_link)}
+                  {domainFromUrl(safeUsefulLink)}
                 </span>
                 <ExternalLink size={8} className="shrink-0" />
               </a>
             )}
-            {google_link && (
+            {safeGoogleLink && (
               <a
-                href={google_link}
+                href={safeGoogleLink}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-[11px] text-primary transition-colors hover:text-primary-strong"

@@ -10,7 +10,7 @@ services:
       - LOG_FORMAT=${LOG_FORMAT:-json}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -27,6 +27,6 @@ services:
       - LOG_FORMAT=${LOG_FORMAT:-console}
     volumes:
       - ./backend:/app/backend
-    command: ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    command: ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--reload"]
     profiles:
       - dev

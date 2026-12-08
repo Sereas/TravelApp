@@ -11,6 +11,7 @@ import time
 from functools import lru_cache
 
 import structlog
+from supabase.lib.client_options import SyncClientOptions
 
 from backend.app.core.config import get_settings
 from supabase import Client, create_client
@@ -137,5 +138,10 @@ def get_supabase_client():
     settings = get_settings()
     if not settings.supabase_url or not settings.supabase_key:
         raise RuntimeError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set")
-    raw_client = create_client(settings.supabase_url, settings.supabase_key)
+    # A5: never rely on library defaults (postgrest 120s) - a stuck DB must fail fast.
+    options = SyncClientOptions(
+        postgrest_client_timeout=settings.db_timeout_seconds,
+        storage_client_timeout=settings.db_storage_timeout_seconds,
+    )
+    raw_client = create_client(settings.supabase_url, settings.supabase_key, options=options)
     return InstrumentedClient(raw_client)

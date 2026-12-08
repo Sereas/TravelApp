@@ -214,6 +214,15 @@ describe("TripDateRangePicker — range selection", () => {
 // ---------------------------------------------------------------------------
 
 describe("TripDateRangePicker — no existing dates", () => {
+  // The calendar opens on the current month; pin "today" so the tests do not
+  // depend on the wall clock. Only Date is faked so timers/userEvent still work.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 3, 1, 12, 0, 0) });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("keeps popover open after first click when no dates are set", async () => {
     const { onDateRangeChange } = setup({
       startDate: null,

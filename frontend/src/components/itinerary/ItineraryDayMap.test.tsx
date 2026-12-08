@@ -1054,3 +1054,25 @@ describe("PopupCard — UX restructure (Part B)", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("ItineraryDayMap — root unmount on cleanup", () => {
+  it("defers marker root unmount out of the cleanup (not synchronous), then unmounts", () => {
+    vi.useFakeTimers();
+    try {
+      createdRoots.length = 0;
+      const { unmount } = render(
+        <ItineraryDayMap locations={sampleLocations} routes={sampleRoutes} />
+      );
+      const roots = [...createdRoots];
+      expect(roots.length).toBeGreaterThan(0);
+
+      unmount();
+      roots.forEach((r) => expect(r.unmount).not.toHaveBeenCalled());
+
+      vi.runAllTimers();
+      roots.forEach((r) => expect(r.unmount).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

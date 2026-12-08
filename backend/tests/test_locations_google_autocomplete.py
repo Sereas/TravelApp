@@ -50,9 +50,9 @@ class _DummySupabase:
     """
 
     def rpc(self, name, params=None):
-        if name == "bump_google_usage":
+        if name == "reserve_google_usage":
             m = MagicMock()
-            m.execute.return_value = MagicMock(data=True)
+            m.execute.return_value = MagicMock(data="ok")
             return m
         raise AssertionError(f"Unexpected RPC call in test: {name!r}")
 
@@ -61,12 +61,12 @@ class _DummySupabase:
 
 
 class _CapExceededSupabase:
-    """Supabase stub that simulates bump_google_usage returning False (cap hit)."""
+    """Supabase stub that simulates reserve_google_usage returning False (cap hit)."""
 
     def rpc(self, name, params=None):
-        if name == "bump_google_usage":
+        if name == "reserve_google_usage":
             m = MagicMock()
-            m.execute.return_value = MagicMock(data=False)
+            m.execute.return_value = MagicMock(data="user_cap")
             return m
         raise AssertionError(f"Unexpected RPC call: {name!r}")
 
@@ -293,7 +293,7 @@ class TestAutocomplete:
             app.dependency_overrides.clear()
 
     def test_429_on_daily_cap_exceeded(self, client: TestClient):
-        """When bump_google_usage RPC returns False (cap exceeded), return 429."""
+        """When reserve_google_usage RPC returns False (cap exceeded), return 429."""
         user_id = uuid4()
         _override_auth_and_supabase(user_id, supabase=_CapExceededSupabase())
         app.dependency_overrides[get_google_places_client] = lambda: FakeAutocompleteClient()
@@ -502,7 +502,7 @@ class TestResolve:
             app.dependency_overrides.clear()
 
     def test_429_on_daily_cap_exceeded(self, client: TestClient):
-        """When bump_google_usage returns False for resolve endpoint, return 429."""
+        """When reserve_google_usage returns False for resolve endpoint, return 429."""
         user_id = uuid4()
         _override_auth_and_supabase(user_id, supabase=_CapExceededSupabase())
         app.dependency_overrides[get_google_places_client] = lambda: FakeAutocompleteClient()
@@ -605,3 +605,108 @@ class TestResolve:
         finally:
             app.dependency_overrides.clear()
             get_settings.cache_clear()
+
+
+# ===========================================================================
+# A4: reserve BEFORE spend; project-wide cap
+# ===========================================================================
+
+
+class _OrderedSupabase:
+    """Records RPC order into a shared list and answers with `outcome`."""
+
+    def __init__(self, order: list, outcome: str = "ok"):
+        self._order = order
+        self._outcome = outcome
+
+    def rpc(self, name, params=None):
+        self._order.append(("rpc", name))
+        m = MagicMock()
+        m.execute.return_value = MagicMock(data=self._outcome)
+        return m
+
+    def table(self, name):
+        raise AssertionError(f"unexpected table {name!r}")
+
+
+class TestReserveBeforeSpend:
+    def test_autocomplete_reserves_before_places_call(self, client: TestClient):
+        order: list = []
+        fake = FakeAutocompleteClient()
+        real = fake.autocomplete
+
+        def recording(*a, **kw):
+            order.append(("places", "autocomplete"))
+            return real(*a, **kw)
+
+        fake.autocomplete = recording
+        _override_auth_and_supabase(uuid4(), supabase=_OrderedSupabase(order))
+        app.dependency_overrides[get_google_places_client] = lambda: fake
+        try:
+            r = client.post(
+                "/api/v1/locations/google/autocomplete",
+                json={"input": "Eiffel", "session_token": VALID_SESSION_TOKEN},
+            )
+            assert r.status_code == 200
+            assert order == [("rpc", "reserve_google_usage"), ("places", "autocomplete")]
+        finally:
+            app.dependency_overrides.clear()
+
+    @pytest.mark.parametrize(
+        ("outcome", "needle"),
+        [("user_cap", "daily google api quota"), ("global_cap", "project-wide")],
+    )
+    def test_refused_reservation_never_calls_places(self, client: TestClient, outcome, needle):
+        order: list = []
+        fake = FakeAutocompleteClient()
+        _override_auth_and_supabase(uuid4(), supabase=_OrderedSupabase(order, outcome))
+        app.dependency_overrides[get_google_places_client] = lambda: fake
+        try:
+            r = client.post(
+                "/api/v1/locations/google/autocomplete",
+                json={"input": "Eiffel", "session_token": VALID_SESSION_TOKEN},
+            )
+            assert r.status_code == 429
+            assert needle in r.json()["detail"].lower()
+            assert fake.autocomplete_calls == []
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_resolve_global_cap_never_calls_places(self, client: TestClient, monkeypatch):
+        # Force a cache miss so the paid path is reached.
+        monkeypatch.setattr(
+            "backend.app.routers.locations_google.lookup_cached_place", lambda *_a, **_k: None
+        )
+        fake = FakeAutocompleteClient()
+        _override_auth_and_supabase(uuid4(), supabase=_OrderedSupabase([], "global_cap"))
+        app.dependency_overrides[get_google_places_client] = lambda: fake
+        try:
+            r = client.post(
+                "/api/v1/locations/google/resolve",
+                json={"place_id": VALID_PLACE_ID, "session_token": VALID_SESSION_TOKEN},
+            )
+            assert r.status_code == 429
+            assert "project-wide" in r.json()["detail"].lower()
+            assert fake.get_place_by_id_calls == []
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_resolve_cache_hit_does_not_reserve(self, client: TestClient, monkeypatch):
+        order: list = []
+        monkeypatch.setattr(
+            "backend.app.routers.locations_google.lookup_cached_place",
+            lambda *_a, **_k: _make_resolution(),
+        )
+        fake = FakeAutocompleteClient()
+        _override_auth_and_supabase(uuid4(), supabase=_OrderedSupabase(order))
+        app.dependency_overrides[get_google_places_client] = lambda: fake
+        try:
+            r = client.post(
+                "/api/v1/locations/google/resolve",
+                json={"place_id": VALID_PLACE_ID, "session_token": VALID_SESSION_TOKEN},
+            )
+            assert r.status_code == 200
+            assert order == []
+            assert fake.get_place_by_id_calls == []
+        finally:
+            app.dependency_overrides.clear()

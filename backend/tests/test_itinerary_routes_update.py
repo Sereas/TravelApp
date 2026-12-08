@@ -231,3 +231,80 @@ def test_update_route_no_jwt_returns_401(client: TestClient):
         json={"transport_mode": "walk"},
     )
     assert r.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# A3 / quota: the authenticated caller reaches the route service
+# ---------------------------------------------------------------------------
+
+
+def _routes_mock(route_id: str, option_id: str):
+    from unittest.mock import MagicMock
+
+    mock = MagicMock()
+    mock.rpc.return_value.execute.return_value = MagicMock(data="owner")
+    route_row = {
+        "route_id": route_id,
+        "option_id": option_id,
+        "label": None,
+        "transport_mode": "walk",
+        "duration_seconds": 1,
+        "distance_meters": 1,
+        "sort_order": 0,
+    }
+
+    def table(name):
+        chain = MagicMock()
+        chain.eq.return_value = chain
+        chain.order.return_value = chain
+        chain.execute.return_value = MagicMock(data=[route_row] if name == "option_routes" else [])
+        t = MagicMock()
+        t.select.return_value = chain
+        return t
+
+    mock.table = table
+    return mock
+
+
+def test_get_and_recalculate_pass_user_id_to_route_service():
+    from unittest.mock import AsyncMock, patch
+    from uuid import UUID
+
+    from backend.app.models.schemas import RouteWithSegmentsResponse
+
+    caller = UUID("11111111-2222-3333-4444-555555555555")
+    trip_id, day_id, option_id, route_id = (str(uuid4()) for _ in range(4))
+    ok = RouteWithSegmentsResponse(
+        route_id=route_id, option_id=option_id, transport_mode="walk", sort_order=0
+    )
+
+    async def user():
+        return caller
+
+    app.dependency_overrides[get_current_user_id] = user
+    app.dependency_overrides[get_supabase_client] = lambda: _routes_mock(route_id, option_id)
+    try:
+        client = TestClient(app)
+        base = f"/api/v1/trips/{trip_id}/days/{day_id}/options/{option_id}/routes/{route_id}"
+        with patch(
+            "backend.app.routers.itinerary_routes.get_route_with_fresh_segments",
+            new=AsyncMock(return_value=ok),
+        ) as svc:
+            assert client.get(base, params={"include_segments": "true"}).status_code == 200
+            assert client.post(f"{base}/recalculate", json={}).status_code == 200
+        assert svc.await_count == 2
+        assert all(c.kwargs["user_id"] == caller for c in svc.await_args_list)
+    finally:
+        app.dependency_overrides.pop(get_current_user_id, None)
+        app.dependency_overrides.pop(get_supabase_client, None)
+
+
+def test_route_handlers_without_awaits_are_sync_defs():
+    import inspect
+
+    from backend.app.routers import itinerary_routes as r
+
+    for fn in (r.list_option_routes, r.create_route, r.update_route, r.delete_route):
+        assert not inspect.iscoroutinefunction(fn), fn.__name__
+    for fn in (r.get_route, r.recalculate_route_endpoint):
+        assert inspect.iscoroutinefunction(fn), fn.__name__

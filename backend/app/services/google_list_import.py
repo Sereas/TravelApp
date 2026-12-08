@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 import structlog
+from fastapi import HTTPException, status
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.clients.google_list_scraper import GoogleListScraper
 from backend.app.clients.google_places import GoogleListParseError
+from backend.app.core.db_errors import error_log_fields
 from backend.app.routers.locations_google import (
     _resolve_city,
     _suggest_category,
@@ -71,6 +74,9 @@ class ImportComplete:
 
     inserted: list[dict] = field(default_factory=list)  # raw location dicts
     skipped: list[str] = field(default_factory=list)  # names of dupes / failures
+    # True when the Google quota ran out mid-import: enrichment stopped early,
+    # but everything resolved before that point was still saved.
+    quota_exhausted: bool = False
 
 
 @dataclass
@@ -202,11 +208,20 @@ async def import_google_list_iter(
     user_id: str,
     user_email: str | None,
     url: str,
+    reserve: Callable[[str], None],
 ) -> AsyncIterator[ImportEvent]:
     """Single source of truth for the Google Maps shared list import flow.
 
     Yields ImportEvent instances as it progresses.  Callers decide how to
     present them (drain to JSON response or map to SSE data dicts).
+
+    ``reserve(endpoint)`` is a REQUIRED synchronous callable that reserves
+    billable quota and raises ``HTTPException(429)`` when refused. It is called
+    immediately before each paid Place Details call (``"list_import"``, cache
+    misses only; existing and cached places are free) and before each photo
+    download (``"place_photo"``). When the ``list_import`` reservation is
+    refused, enrichment stops, the places already resolved are still saved and
+    the final :class:`ImportComplete` carries ``quota_exhausted=True``.
     """
     yield ScrapingStarted()
 
@@ -224,7 +239,12 @@ async def import_google_list_iter(
             )
         else:
             user_message = raw
-        logger.warning("google_list_parse_error", error=raw, error_category="external_api")
+        logger.warning(
+            "google_list_parse_error",
+            error_category="external_api",
+            internal=user_message != raw,
+            **error_log_fields(exc),
+        )
         yield ImportError(message=user_message)
         return
 
@@ -234,7 +254,14 @@ async def import_google_list_iter(
 
     # Fetch existing place_ids for dedup (single DB query)
     existing_rows = (
-        supabase.table("locations").select("google_place_id").eq("trip_id", trip_id).execute()
+        await run_in_threadpool(
+            lambda: (
+                supabase.table("locations")
+                .select("google_place_id")
+                .eq("trip_id", trip_id)
+                .execute()
+            )
+        )
     ).data or []
     existing_place_ids: set[str] = {
         r["google_place_id"] for r in existing_rows if r.get("google_place_id")
@@ -243,6 +270,7 @@ async def import_google_list_iter(
     rows_to_insert: list[tuple[dict, str | None]] = []
     seen_place_ids: set[str] = set()
     skipped_names: list[str] = []
+    quota_exhausted = False
 
     # Phase 2: Enrichment — free search → cache check → paid details on miss
     for i, place in enumerate(scraped_places, 1):
@@ -274,6 +302,21 @@ async def import_google_list_iter(
 
         # Step 3: cache miss → paid Place Details call
         if resolved is None:
+            # Reserve BEFORE spending. A refusal stops enrichment; places
+            # resolved so far are still saved by phase 3.
+            try:
+                await run_in_threadpool(reserve, "list_import")
+            except HTTPException as quota_exc:
+                if quota_exc.status_code != status.HTTP_429_TOO_MANY_REQUESTS:
+                    raise
+                logger.warning(
+                    "list_import_quota_exceeded",
+                    trip_id=trip_id,
+                    user_id=user_id,
+                    resolved_so_far=len(rows_to_insert),
+                )
+                quota_exhausted = True
+                break
             try:
                 resolved = await asyncio.to_thread(places_client.get_place_by_id, place_id)
             except Exception:
@@ -321,7 +364,9 @@ async def import_google_list_iter(
     if rows_to_insert:
         yield SavingStarted(count=len(rows_to_insert))
         db_rows = [row for row, _ in rows_to_insert]
-        insert_result = supabase.table("locations").insert(db_rows).execute()
+        insert_result = await run_in_threadpool(
+            lambda: supabase.table("locations").insert(db_rows).execute()
+        )
         if not insert_result.data or len(insert_result.data) != len(db_rows):
             logger.error(
                 "google_list_import_batch_failed",
@@ -339,7 +384,12 @@ async def import_google_list_iter(
         async def _warm_photo(gp_id: str, resource: str) -> None:
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(
-                    ensure_place_photo, supabase, places_client, gp_id, resource
+                    ensure_place_photo,
+                    supabase,
+                    places_client,
+                    gp_id,
+                    resource,
+                    reserve=lambda: reserve("place_photo"),
                 )
 
         photo_tasks = [
@@ -356,4 +406,6 @@ async def import_google_list_iter(
         inserted=len(inserted_locs),
         skipped=len(skipped_names),
     )
-    yield ImportComplete(inserted=inserted_locs, skipped=skipped_names)
+    yield ImportComplete(
+        inserted=inserted_locs, skipped=skipped_names, quota_exhausted=quota_exhausted
+    )

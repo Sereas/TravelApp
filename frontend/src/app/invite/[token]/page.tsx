@@ -76,12 +76,14 @@ export default function InvitePage() {
     load();
   }, [token, router]);
 
+  const loginRedirect = encodeURIComponent(`/invite/${token}`);
+
   function handleLogin() {
-    router.push(`/login?redirect=/invite/${token}`);
+    router.push(`/login?redirect=${loginRedirect}`);
   }
 
   function handleSignup() {
-    router.push(`/login?redirect=/invite/${token}&tab=signup`);
+    router.push(`/login?redirect=${loginRedirect}&tab=signup`);
   }
 
   // --- Render ---

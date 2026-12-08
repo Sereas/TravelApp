@@ -1,16 +1,27 @@
 "use client";
 
-import {
-  useState,
-  useRef,
-  useEffect,
-  useCallback,
-  type MutableRefObject,
-} from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import type { ItineraryOptionLocation } from "@/lib/api";
 import { ImageLightbox } from "@/components/ui/image-lightbox";
 import { CategoryIcon } from "@/components/locations/CategoryIcon";
 import { LoadingSpinner } from "@/components/feedback/LoadingSpinner";
+import { SaveStatus } from "@/components/feedback/SaveStatus";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  TIME_PERIODS,
+  TIME_PERIOD_LABELS,
+  normalizeTimePeriod,
+  type TimePeriod,
+} from "@/lib/itinerary-derived";
+import type { RowMove } from "@/lib/itinerary-mutations";
 import {
   CATEGORY_META,
   CATEGORY_OPTIONS,
@@ -19,6 +30,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useReadOnly } from "@/lib/read-only-context";
 import { AnimatePresence, motion } from "motion/react";
+import { safeHttpUrl } from "@/lib/safe-url";
 import {
   BookingDetailsSection,
   type BookingData,
@@ -31,6 +43,8 @@ import {
   Ticket,
   ExternalLink,
   GripVertical,
+  ArrowUp,
+  ArrowDown,
   Plus,
   X,
   ChevronDown,
@@ -77,6 +91,9 @@ const TIME_META: Record<
     text: "text-time-night-text",
   },
 };
+
+/** 44px rows on touch devices (DESIGN.md: 44x44 minimum targets). */
+const menuItemClass = "hover-none:min-h-11";
 
 const TRANSPORT_ICONS = {
   walk: Footprints,
@@ -336,6 +353,7 @@ interface RouteInfo {
       duration_seconds?: number | null;
       distance_meters?: number | null;
       encoded_polyline?: string | null;
+      estimate_basis?: "departure_now" | null;
     }>;
   };
   idx: number;
@@ -355,8 +373,6 @@ interface ItineraryLocationRowProps {
   routeInfos: RouteInfo[];
   topConnectorHex: string | null;
   bottomConnectorHex: string | null;
-  timePickerOpenId: string | null;
-  tpTriggerRef: MutableRefObject<HTMLDivElement | null>;
   currentOptionId: string | null;
   dayId: string;
   calculatingRouteId: string | null;
@@ -367,7 +383,12 @@ interface ItineraryLocationRowProps {
   onDrop: (locationId: string, e: React.DragEvent) => void;
   onDropLeave: () => void;
   onToggleExpanded: (locationId: string) => void;
-  onToggleTimePicker: (locationId: string) => void;
+  /** Change this stop's time of day. Absence = read-only. */
+  onSetTimePeriod?: (olId: string, period: TimePeriod) => void;
+  /** Move this stop (menu / Alt+Arrow). Absence = no move controls. */
+  onMove?: (olId: string, move: RowMove) => void;
+  /** Index/count of this stop inside its time-of-day section. */
+  positionInPeriod?: { index: number; count: number };
   onInspectLocation?: (locationId: string) => void;
   onRemoveLocation: (
     dayId: string,
@@ -404,8 +425,6 @@ export function ItineraryLocationRow({
   routeInfos,
   topConnectorHex,
   bottomConnectorHex,
-  timePickerOpenId,
-  tpTriggerRef,
   currentOptionId,
   dayId,
   calculatingRouteId,
@@ -416,7 +435,9 @@ export function ItineraryLocationRow({
   onDrop,
   onDropLeave,
   onToggleExpanded,
-  onToggleTimePicker,
+  onSetTimePeriod,
+  onMove,
+  positionInPeriod = { index: 0, count: 1 },
   onInspectLocation,
   onRemoveLocation,
   onLocationHover,
@@ -435,10 +456,25 @@ export function ItineraryLocationRow({
   const [noteSaving, setNoteSaving] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
 
-  // --- Booking toggle state ---
-  const [bookingSaving, setBookingSaving] = useState(false);
-  const [bookingError, setBookingError] = useState(false);
-  const bookingErrorTimer = useRef<ReturnType<typeof setTimeout>>();
+  // --- Booking toggle state (Saving / Saved / Not saved — U2) ---
+  const [bookingSave, setBookingSave] = useState<{
+    status: "idle" | "saving" | "saved" | "error";
+    message?: string;
+    /** The status the user was trying to set — replayed by Retry. */
+    attempted?: string;
+  }>({ status: "idle" });
+  const bookingSavedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const bookingSaving = bookingSave.status === "saving";
+  const bookingError = bookingSave.status === "error";
+
+  // --- Reorder menu state ---
+  const [gripMenuOpen, setGripMenuOpen] = useState(false);
+  // Pointer-initiated opens are handled by onClick instead (so a press that
+  // turns into a drag never flashes the menu, and touch taps toggle once).
+  const gripPointer = useRef({ down: false, wasOpen: false });
+  // Set when a menu choice moves this row; stops Radix returning focus to a
+  // trigger that is about to remount (the day card restores focus instead).
+  const movedByMenu = useRef(false);
 
   // Close note editor when card collapses
   useEffect(() => {
@@ -448,10 +484,9 @@ export function ItineraryLocationRow({
     }
   }, [expanded]);
 
-  // Clear booking error flash after 1.5s
   useEffect(() => {
     return () => {
-      if (bookingErrorTimer.current) clearTimeout(bookingErrorTimer.current);
+      if (bookingSavedTimer.current) clearTimeout(bookingSavedTimer.current);
     };
   }, []);
 
@@ -492,8 +527,11 @@ export function ItineraryLocationRow({
     [onSaveBookingDetails, optionLocation.location_id]
   );
 
-  const tk = optionLocation.time_period || "morning";
-  const tm = TIME_META[tk] ?? TIME_META.morning;
+  const canMoveEarlier = !!onMove && positionInPeriod.index > 0;
+  const canMoveLater =
+    !!onMove && positionInPeriod.index < positionInPeriod.count - 1;
+  const tk = normalizeTimePeriod(optionLocation.time_period);
+  const tm = TIME_META[tk];
   const TIcon = tm.icon;
   const booking = optionLocation.location.requires_booking ?? "no";
   const imageUrl =
@@ -526,25 +564,38 @@ export function ItineraryLocationRow({
     [onSaveNote, optionLocation.location_id]
   );
 
-  const handleBookingToggle = useCallback(async () => {
-    if (!onToggleBooking) return;
-    const nextStatus = BOOKING_CYCLE[booking] ?? "no";
-    setBookingSaving(true);
-    setBookingError(false);
-    try {
-      await onToggleBooking(optionLocation.location_id, nextStatus);
-    } catch {
-      setBookingError(true);
-      // Clear any previous timer before setting a new one
-      if (bookingErrorTimer.current) clearTimeout(bookingErrorTimer.current);
-      bookingErrorTimer.current = setTimeout(
-        () => setBookingError(false),
-        1500
-      );
-    } finally {
-      setBookingSaving(false);
-    }
-  }, [onToggleBooking, booking, optionLocation.location_id]);
+  const runBookingToggle = useCallback(
+    async (nextStatus: string) => {
+      if (!onToggleBooking) return;
+      if (bookingSavedTimer.current) clearTimeout(bookingSavedTimer.current);
+      setBookingSave({ status: "saving", attempted: nextStatus });
+      try {
+        await onToggleBooking(optionLocation.location_id, nextStatus);
+        setBookingSave({ status: "saved" });
+        bookingSavedTimer.current = setTimeout(
+          () =>
+            setBookingSave((cur) =>
+              cur.status === "saved" ? { status: "idle" } : cur
+            ),
+          1500
+        );
+      } catch (err) {
+        // Persist until Retry, Dismiss, or the next edit — never imply a
+        // save that was lost.
+        setBookingSave({
+          status: "error",
+          message: err instanceof Error ? err.message : undefined,
+          attempted: nextStatus,
+        });
+      }
+    },
+    [onToggleBooking, optionLocation.location_id]
+  );
+
+  const handleBookingToggle = useCallback(
+    () => runBookingToggle(BOOKING_CYCLE[booking] ?? "no"),
+    [runBookingToggle, booking]
+  );
 
   // Determine if the expanded section should show at all.
   // In edit mode, always show it when expanded (so the user can add a note).
@@ -580,18 +631,111 @@ export function ItineraryLocationRow({
             {picking ? pickSeq : <Plus size={12} />}
           </button>
         ) : (
-          <div
-            className="flex cursor-grab items-center justify-center text-muted-foreground/40 hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded active:cursor-grabbing"
-            tabIndex={0}
-            role="button"
-            draggable
-            onDragStart={(event) => onDragStart(optionLocation.id, event)}
-            onDragEnd={onDragEnd}
-            aria-label={`Reorder ${optionLocation.location.name}`}
-            aria-roledescription="draggable"
+          <DropdownMenu
+            modal={false}
+            open={gripMenuOpen}
+            onOpenChange={(next) => {
+              // Opens caused by a pointer press are handled in onClick.
+              if (next && gripPointer.current.down) return;
+              setGripMenuOpen(next);
+            }}
           >
-            <GripVertical size={14} />
-          </div>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                data-ol-grip={optionLocation.id}
+                className="touch-target flex h-6 w-5 cursor-grab items-center justify-center rounded text-muted-foreground/60 hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:cursor-grabbing"
+                draggable
+                aria-label={`Reorder ${optionLocation.location.name}`}
+                onPointerDown={() => {
+                  gripPointer.current = { down: true, wasOpen: gripMenuOpen };
+                }}
+                onClick={() => {
+                  setGripMenuOpen(!gripPointer.current.wasOpen);
+                  gripPointer.current = { down: false, wasOpen: false };
+                }}
+                onKeyDown={(e) => {
+                  gripPointer.current.down = false;
+                  if (
+                    e.altKey &&
+                    (e.key === "ArrowUp" || e.key === "ArrowDown")
+                  ) {
+                    // Alt+Arrow moves in place; keep Radix from opening the
+                    // menu on ArrowDown.
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const earlier = e.key === "ArrowUp";
+                    if (earlier ? canMoveEarlier : canMoveLater) {
+                      onMove?.(
+                        optionLocation.id,
+                        earlier ? "earlier" : "later"
+                      );
+                    }
+                  }
+                }}
+                onDragStart={(event) => {
+                  gripPointer.current = { down: false, wasOpen: false };
+                  setGripMenuOpen(false);
+                  onDragStart(optionLocation.id, event);
+                }}
+                onDragEnd={onDragEnd}
+              >
+                <GripVertical size={14} aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              collisionPadding={8}
+              className="w-44"
+              onCloseAutoFocus={(e) => {
+                if (movedByMenu.current) {
+                  e.preventDefault();
+                  movedByMenu.current = false;
+                }
+              }}
+            >
+              <DropdownMenuItem
+                disabled={!canMoveEarlier}
+                className={menuItemClass}
+                onSelect={() => {
+                  movedByMenu.current = true;
+                  onMove?.(optionLocation.id, "earlier");
+                }}
+              >
+                <ArrowUp size={12} aria-hidden="true" />
+                Move earlier
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!canMoveLater}
+                className={menuItemClass}
+                onSelect={() => {
+                  movedByMenu.current = true;
+                  onMove?.(optionLocation.id, "later");
+                }}
+              >
+                <ArrowDown size={12} aria-hidden="true" />
+                Move later
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {TIME_PERIODS.filter((p) => p !== tk).map((p) => {
+                const meta = TIME_META[p];
+                const PeriodIcon = meta.icon;
+                return (
+                  <DropdownMenuItem
+                    key={p}
+                    className={menuItemClass}
+                    onSelect={() => {
+                      movedByMenu.current = true;
+                      onMove?.(optionLocation.id, { toPeriod: p });
+                    }}
+                  >
+                    <PeriodIcon size={12} aria-hidden="true" />
+                    Move to {TIME_PERIOD_LABELS[p]}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
 
@@ -765,9 +909,9 @@ export function ItineraryLocationRow({
             onToggle={handleBookingToggle}
           />
 
-          {optionLocation.location.google_link ? (
+          {safeHttpUrl(optionLocation.location.google_link) ? (
             <a
-              href={optionLocation.location.google_link}
+              href={safeHttpUrl(optionLocation.location.google_link)!}
               target="_blank"
               rel="noopener noreferrer"
               className="shrink-0 text-muted-foreground/60 transition-colors hover:text-primary focus-visible:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded"
@@ -784,26 +928,62 @@ export function ItineraryLocationRow({
               <span className="w-[48px]">{tm.label}</span>
             </span>
           ) : (
-            <div
-              ref={
-                timePickerOpenId === optionLocation.id
-                  ? (node) => {
-                      tpTriggerRef.current = node;
-                    }
-                  : undefined
-              }
-            >
-              <button
-                type="button"
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-transparent bg-muted/60 px-2 py-1 text-[10px] font-medium text-muted-foreground transition-colors hover:border-primary/20 hover:bg-primary/5 hover:text-foreground"
-                onClick={() => onToggleTimePicker(optionLocation.id)}
-                aria-label={`Time: ${tm.label}`}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="touch-target inline-flex shrink-0 items-center gap-1 rounded-full border border-transparent bg-muted/60 px-2 py-1 text-[10px] font-medium text-muted-foreground transition-colors hover:border-primary/20 hover:bg-primary/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  data-ol-time={optionLocation.id}
+                  aria-label={`Time: ${tm.label}`}
+                >
+                  <TIcon size={10} className="shrink-0" />
+                  <span className="w-[48px]">{tm.label}</span>
+                  <ChevronDown size={9} className="opacity-40" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                collisionPadding={8}
+                className="w-44"
+                onCloseAutoFocus={(e) => {
+                  if (movedByMenu.current) {
+                    e.preventDefault();
+                    movedByMenu.current = false;
+                  }
+                }}
               >
-                <TIcon size={10} className="shrink-0" />
-                <span className="w-[48px]">{tm.label}</span>
-                <ChevronDown size={9} className="opacity-40" />
-              </button>
-            </div>
+                <DropdownMenuRadioGroup
+                  value={tk}
+                  onValueChange={(value) => {
+                    movedByMenu.current = true;
+                    onSetTimePeriod?.(optionLocation.id, value as TimePeriod);
+                  }}
+                >
+                  {TIME_PERIODS.map((p) => {
+                    const meta = TIME_META[p];
+                    const PeriodIcon = meta.icon;
+                    return (
+                      <DropdownMenuRadioItem
+                        key={p}
+                        value={p}
+                        className={menuItemClass}
+                      >
+                        <span
+                          className={cn(
+                            "flex h-5 w-5 items-center justify-center rounded-full",
+                            meta.bg,
+                            meta.text
+                          )}
+                        >
+                          <PeriodIcon size={12} aria-hidden="true" />
+                        </span>
+                        {meta.label}
+                      </DropdownMenuRadioItem>
+                    );
+                  })}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
 
           {!readOnly && !isPickMode && currentOptionId && (
@@ -820,6 +1000,21 @@ export function ItineraryLocationRow({
             </button>
           )}
         </div>
+
+        {bookingSave.status !== "idle" && (
+          <div className="px-3 pt-1">
+            <SaveStatus
+              status={bookingSave.status}
+              message={bookingSave.message}
+              onRetry={
+                bookingSave.attempted
+                  ? () => void runBookingToggle(bookingSave.attempted!)
+                  : undefined
+              }
+              onDismiss={() => setBookingSave({ status: "idle" })}
+            />
+          </div>
+        )}
 
         {/* Expanded details panel */}
         <AnimatePresence initial={false}>
@@ -896,9 +1091,12 @@ export function ItineraryLocationRow({
                 ) : null}
 
                 {/* Booking details — separated from note */}
-                {showBookingSection && (optionLocation.location.note || canEditNote || editingNote) && (
-                  <div className="border-t border-border/30" />
-                )}
+                {showBookingSection &&
+                  (optionLocation.location.note ||
+                    canEditNote ||
+                    editingNote) && (
+                    <div className="border-t border-border/30" />
+                  )}
                 {showBookingSection && (
                   <BookingDetailsSection
                     booking={bookingData}
@@ -926,10 +1124,7 @@ export function ItineraryLocationRow({
                     )}
                   >
                     <div className="flex items-start gap-1.5">
-                      <Clock
-                        size={11}
-                        className="mt-0.5 shrink-0 opacity-40"
-                      />
+                      <Clock size={11} className="mt-0.5 shrink-0 opacity-40" />
                       <span className="whitespace-pre-wrap">
                         {formatHoursLines(
                           optionLocation.location.working_hours
@@ -980,7 +1175,19 @@ export function ItineraryLocationRow({
                     Calculating...
                   </>
                 ) : (
-                  formatSegmentMetrics(info.route.segments?.[info.idx])
+                  <>
+                    {formatSegmentMetrics(info.route.segments?.[info.idx])}
+                    {info.route.transport_mode === "transit" &&
+                      info.route.segments?.[info.idx]?.estimate_basis ===
+                        "departure_now" && (
+                        <span
+                          className="ml-1"
+                          title="Estimated for leaving now. Transit times depend on the schedule at your planned departure."
+                        >
+                          · if leaving now
+                        </span>
+                      )}
+                  </>
                 )}
               </span>
             </div>

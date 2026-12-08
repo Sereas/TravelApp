@@ -4,19 +4,25 @@ import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+import anyio.to_thread
+import httpx
 import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware
 
 from backend.app.clients.google_places import GooglePlacesClient, GooglePlacesDisabledError
 from backend.app.clients.google_routes import GoogleRoutesClient, GoogleRoutesDisabledError
 from backend.app.core.config import get_settings
 from backend.app.core.logging import setup_logging
-from backend.app.core.rate_limit import limiter
-from backend.app.middleware import RequestLoggingMiddleware, SecurityHeadersMiddleware
+from backend.app.core.rate_limit import DefaultLimitSlowAPIMiddleware, limiter
+from backend.app.middleware import (
+    BodySizeLimitMiddleware,
+    RequestLoggingMiddleware,
+    SecurityHeadersMiddleware,
+    route_template,
+)
 from backend.app.routers import (
     infra,
     itinerary_days,
@@ -43,8 +49,14 @@ _cors_origins = get_settings().cors_origins
 async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
     """Create singleton Google API clients at startup, close on shutdown."""
     settings = get_settings()
+    # A5: sync Supabase calls run in anyio's worker threads; the default limit (40)
+    # is configurable so long-trip fan-out does not queue behind it.
+    anyio.to_thread.current_default_thread_limiter().total_tokens = settings.threadpool_size
     _logger.info(
         "app_startup",
+        auth_mode=settings.auth_mode,
+        app_env=settings.app_env,
+        threadpool_size=settings.threadpool_size,
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
         log_format=os.getenv("LOG_FORMAT", "json").lower(),
         supabase_url_set=bool(settings.supabase_url),
@@ -85,10 +97,18 @@ async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
         _logger.info("google_routes_client_closed")
 
 
+def _docs_kwargs(app_env: str) -> dict[str, None]:
+    """Docs and the OpenAPI schema map every endpoint: not served in production."""
+    if app_env == "production":
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {}
+
+
 app = FastAPI(
     title="Travel App API",
     description="MVP Core Trip Planning",
     lifespan=_lifespan,
+    **_docs_kwargs(get_settings().app_env),
 )
 
 # Rate limiting (slowapi)
@@ -111,7 +131,7 @@ async def _rate_limit_exceeded_handler(request, exc: RateLimitExceeded):
 async def _google_places_disabled_handler(request, exc):
     _logger.warning(
         "google_places_disabled_request",
-        path=request.url.path,
+        path=route_template(request),
         error_category="external_api",
     )
     return JSONResponse(
@@ -120,14 +140,37 @@ async def _google_places_disabled_handler(request, exc):
     )
 
 
+@app.exception_handler(httpx.TransportError)
+async def _upstream_unavailable_handler(request, exc: httpx.TransportError):
+    """Database / storage / Google unreachable or timed out: generic 503, no internals.
+
+    Registered for a specific class so the response still passes through the CORS and
+    security-header middleware (a bare ``Exception`` handler runs outside them).
+    """
+    _logger.error(
+        "upstream_unavailable",
+        path=route_template(request),
+        error_type=type(exc).__name__,
+        error_category="infra",
+    )
+    return JSONResponse(status_code=503, content={"detail": "Service temporarily unavailable"})
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request, exc: Exception):
+    """Last resort: never return stack traces or driver/DB error text to the client."""
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
+
 # Middleware stack: Starlette applies add_middleware in LIFO order.
 # SecurityHeadersMiddleware must be outermost (registered first) so it
 # wraps CORS preflight responses that CORSMiddleware short-circuits.
 # SlowAPIMiddleware sits between logging and CORS so 429s are logged
 # and security headers are applied to rate-limited responses.
+app.add_middleware(BodySizeLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RequestLoggingMiddleware)
-app.add_middleware(SlowAPIMiddleware)
+app.add_middleware(DefaultLimitSlowAPIMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,

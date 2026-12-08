@@ -323,6 +323,16 @@ export function ItineraryRouteManager({
                                   : "--"}
                                 {" / "}
                                 {formatDistance(segment.distance_meters)}
+                                {route.transport_mode === "transit" &&
+                                  segment.estimate_basis ===
+                                    "departure_now" && (
+                                    <span
+                                      className="ml-1"
+                                      title="Estimated for leaving now. Transit times depend on the schedule at your planned departure."
+                                    >
+                                      · if leaving now
+                                    </span>
+                                  )}
                               </span>
                             </div>
                           )}

@@ -471,3 +471,246 @@ def test_missing_service_role_key_raises_error(monkeypatch):
             Settings()
     finally:
         get_settings.cache_clear()
+
+
+# ---------------------------------------------------------------------------
+# H4: explicit AUTH_MODE, strict claims, no HS256 fallback in jwks mode
+# ---------------------------------------------------------------------------
+
+_SUPABASE_URL = "https://example.supabase.co"
+_ISSUER = f"{_SUPABASE_URL}/auth/v1"
+_HS_SECRET = "hs-secret-that-must-not-work-in-jwks-mode"
+
+
+def _ec_keypair():
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    private = ec.generate_private_key(ec.SECP256R1())
+    return private, private.public_key()
+
+
+def _jwks_env(monkeypatch, **extra):
+    monkeypatch.setenv("SUPABASE_URL", _SUPABASE_URL)
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "service-key")
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", _HS_SECRET)
+    monkeypatch.delenv("AUTH_MODE", raising=False)
+    monkeypatch.delenv("APP_ENV", raising=False)
+    for k, v in extra.items():
+        monkeypatch.setenv(k, v)
+    _clear_caches()
+
+
+def _es_token(private, **overrides):
+    now = int(datetime.now(UTC).timestamp())
+    claims = {
+        "sub": TEST_USER_ID,
+        "aud": "authenticated",
+        "iss": _ISSUER,
+        "role": "authenticated",
+        "iat": now,
+        "exp": now + 3600,
+    }
+    claims.update(overrides)
+    claims = {k: v for k, v in claims.items() if v is not None}
+    return jwt.encode(claims, private, algorithm="ES256")
+
+
+def _fake_jwk_client(public_key):
+    from types import SimpleNamespace
+
+    client = MagicMock()
+    client.get_signing_key_from_jwt.return_value = SimpleNamespace(key=public_key)
+    return client
+
+
+def _verify_with(public_key, token):
+    from backend.app.dependencies import _verify_token
+
+    with patch(
+        "backend.app.dependencies._get_jwk_client", return_value=_fake_jwk_client(public_key)
+    ):
+        return _verify_token(token)
+
+
+def test_auth_mode_defaults(monkeypatch):
+    from backend.app.core.config import Settings
+
+    monkeypatch.delenv("AUTH_MODE", raising=False)
+    monkeypatch.setenv("SUPABASE_URL", "")
+    assert Settings().auth_mode == "hs256"
+    monkeypatch.setenv("SUPABASE_URL", _SUPABASE_URL)
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "k")
+    s = Settings()
+    assert s.auth_mode == "jwks"
+    assert s.supabase_jwt_issuer == _ISSUER
+
+
+def test_production_with_hs256_refuses_to_start(monkeypatch):
+    import pytest
+
+    from backend.app.core.config import Settings
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SUPABASE_URL", "")
+    monkeypatch.delenv("AUTH_MODE", raising=False)
+    with pytest.raises(ValueError, match="hs256"):
+        Settings()
+
+    monkeypatch.setenv("SUPABASE_URL", _SUPABASE_URL)
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "k")
+    monkeypatch.setenv("AUTH_MODE", "hs256")
+    with pytest.raises(ValueError, match="hs256"):
+        Settings()
+
+    monkeypatch.setenv("AUTH_MODE", "jwks")
+    assert Settings().auth_mode == "jwks"
+
+
+def test_invalid_auth_mode_rejected(monkeypatch):
+    import pytest
+
+    from backend.app.core.config import Settings
+
+    monkeypatch.setenv("AUTH_MODE", "none")
+    with pytest.raises(ValueError, match="AUTH_MODE"):
+        Settings()
+
+
+def test_jwks_mode_accepts_valid_es256_token(monkeypatch):
+    _jwks_env(monkeypatch)
+    private, public = _ec_keypair()
+    payload = _verify_with(public, _es_token(private))
+    assert payload["sub"] == TEST_USER_ID
+
+
+def test_jwks_mode_rejects_hs256_token_even_with_secret(monkeypatch):
+    import pytest
+    from jwt.exceptions import PyJWKClientError
+
+    from backend.app.dependencies import _verify_token
+
+    _jwks_env(monkeypatch)
+    now = int(datetime.now(UTC).timestamp())
+    token = jwt.encode(
+        {"sub": TEST_USER_ID, "aud": "authenticated", "iss": _ISSUER, "iat": now, "exp": now + 99},
+        _HS_SECRET,
+        algorithm="HS256",
+    )
+    mock_client = MagicMock()
+    mock_client.get_signing_key_from_jwt.side_effect = PyJWKClientError("no matching key")
+    with (
+        patch("backend.app.dependencies._get_jwk_client", return_value=mock_client),
+        pytest.raises(jwt.PyJWTError),
+    ):
+        _verify_token(token)
+
+
+def test_jwks_mode_expired_token_is_not_retried_with_hs256(monkeypatch):
+    import pytest
+
+    _jwks_env(monkeypatch)
+    private, public = _ec_keypair()
+    now = int(datetime.now(UTC).timestamp())
+    with pytest.raises(jwt.ExpiredSignatureError):
+        _verify_with(public, _es_token(private, exp=now - 3600, iat=now - 7200))
+
+
+def test_jwks_mode_requires_exp(monkeypatch):
+    import pytest
+
+    _jwks_env(monkeypatch)
+    private, public = _ec_keypair()
+    with pytest.raises(jwt.MissingRequiredClaimError):
+        _verify_with(public, _es_token(private, exp=None))
+
+
+def test_jwks_mode_rejects_wrong_issuer(monkeypatch):
+    import pytest
+
+    _jwks_env(monkeypatch)
+    private, public = _ec_keypair()
+    with pytest.raises(jwt.InvalidIssuerError):
+        _verify_with(public, _es_token(private, iss="https://evil.example/auth/v1"))
+
+
+def test_jwks_mode_requires_authenticated_role(monkeypatch):
+    import pytest
+
+    _jwks_env(monkeypatch)
+    private, public = _ec_keypair()
+    with pytest.raises(jwt.InvalidTokenError):
+        _verify_with(public, _es_token(private, role="anon"))
+    with pytest.raises(jwt.InvalidTokenError):
+        _verify_with(public, _es_token(private, role=None))
+
+
+def test_jwks_mode_issuer_override(monkeypatch):
+    _jwks_env(monkeypatch, SUPABASE_JWT_ISSUER="https://custom.example/auth/v1")
+    private, public = _ec_keypair()
+    payload = _verify_with(public, _es_token(private, iss="https://custom.example/auth/v1"))
+    assert payload["iss"] == "https://custom.example/auth/v1"
+
+
+def test_jwks_mode_tolerates_small_clock_skew(monkeypatch):
+    _jwks_env(monkeypatch)
+    private, public = _ec_keypair()
+    now = int(datetime.now(UTC).timestamp())
+    # expired 10 seconds ago: inside the 30s leeway
+    assert _verify_with(public, _es_token(private, exp=now - 10))["sub"] == TEST_USER_ID
+
+
+def test_hs256_mode_requires_exp(monkeypatch):
+    import pytest
+
+    from backend.app.dependencies import _verify_token
+
+    monkeypatch.setenv("SUPABASE_URL", "")
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", "s")
+    monkeypatch.delenv("AUTH_MODE", raising=False)
+    _clear_caches()
+    token = jwt.encode({"sub": TEST_USER_ID, "aud": "authenticated"}, "s", algorithm="HS256")
+    with pytest.raises(jwt.MissingRequiredClaimError):
+        _verify_token(token)
+
+
+def test_jwks_client_is_created_with_timeout(monkeypatch):
+    _jwks_env(monkeypatch)
+    with patch("backend.app.dependencies.PyJWKClient") as ctor:
+        _get_jwk_client.cache_clear()
+        _get_jwk_client()
+    assert ctor.call_args.kwargs["timeout"] == 5
+    _clear_caches()
+
+
+def test_token_verification_runs_in_threadpool(client: TestClient, monkeypatch):
+    """Blocking JWKS/signature work must not run on the event loop (A5)."""
+    from starlette.concurrency import run_in_threadpool as real
+
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", "s")
+    monkeypatch.setenv("SUPABASE_URL", "")
+    _clear_caches()
+    calls = []
+
+    async def spy(fn, *args, **kwargs):
+        calls.append(fn.__name__)
+        return await real(fn, *args, **kwargs)
+
+    now = datetime.now(UTC)
+    token = jwt.encode(
+        {
+            "sub": TEST_USER_ID,
+            "aud": "authenticated",
+            "exp": datetime(now.year + 1, 1, 1, tzinfo=UTC),
+        },
+        "s",
+        algorithm="HS256",
+    )
+    app.dependency_overrides[get_supabase_client] = _StubSupabase
+    try:
+        with patch("backend.app.dependencies.run_in_threadpool", spy):
+            resp = client.get("/api/v1/trips", headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code != 401
+        assert "_authenticate" in calls
+    finally:
+        app.dependency_overrides.clear()
+        _clear_caches()

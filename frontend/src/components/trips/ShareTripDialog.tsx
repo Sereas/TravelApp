@@ -26,6 +26,8 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
+import { safeHttpUrl } from "@/lib/safe-url";
+import { SHARE_VISIBILITY_SUMMARY } from "@/lib/share-visibility";
 
 interface ShareTripDialogProps {
   tripId: string;
@@ -254,7 +256,7 @@ export function ShareTripDialog({
                           </Button>
                         }
                         title="Remove member?"
-                        description={`${member.email || "This member"} will lose access to this trip.`}
+                        description={`${member.email || "This member"} will lose access to this trip. Removing a member also turns off the current invite link. Create a new one to invite others.`}
                         confirmLabel="Remove"
                         variant="destructive"
                         onConfirm={() => handleRemoveMember(member.id)}
@@ -425,10 +427,25 @@ export function ShareTripDialog({
                         </span>
                       </button>
                     </div>
+                    <p className="mt-2 px-0.5 text-[11px] leading-snug text-muted-foreground/70">
+                      {SHARE_VISIBILITY_SUMMARY}
+                    </p>
                     <div className="mt-2 flex items-center justify-between px-0.5">
-                      <p className="text-[11px] text-muted-foreground/70">
-                        Read-only. No account needed.
-                      </p>
+                      <div className="flex items-center gap-2">
+                        <p className="text-[11px] text-muted-foreground/70">
+                          Read-only. No account needed.
+                        </p>
+                        {safeHttpUrl(share.share_url) && (
+                          <a
+                            href={safeHttpUrl(share.share_url)!}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="touch-target rounded text-[11px] font-medium text-brand underline-offset-2 hover-hover:hover:underline"
+                          >
+                            See what recipients see
+                          </a>
+                        )}
+                      </div>
                       <ConfirmDialog
                         trigger={
                           <button
@@ -448,8 +465,11 @@ export function ShareTripDialog({
                   </>
                 ) : (
                   <>
-                    <p className="mb-3 text-xs text-muted-foreground/70">
+                    <p className="mb-2 text-xs text-muted-foreground/70">
                       Let anyone view this trip without an account.
+                    </p>
+                    <p className="mb-3 text-[11px] leading-snug text-muted-foreground/70">
+                      {SHARE_VISIBILITY_SUMMARY}
                     </p>
                     <Button
                       variant="outline"

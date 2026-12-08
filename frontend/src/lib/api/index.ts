@@ -20,6 +20,7 @@ export const api = {
     get: _trips.get,
     create: _trips.create,
     update: _trips.update,
+    changeDates: _trips.changeDates,
     delete: _trips.del,
   },
   locations: {

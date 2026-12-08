@@ -21,8 +21,10 @@ import {
   mutateDay,
   mutateOption,
   mutateOptionLocation,
-  removeOptionLocation,
+  moveOptionLocation,
+  type MoveTarget,
 } from "@/lib/itinerary-mutations";
+import type { TimePeriod } from "@/lib/itinerary-derived";
 import { withOptimisticUpdate } from "./withOptimisticUpdate";
 import { useFetchAndPatchRouteMetrics } from "./useFetchAndPatchRouteMetrics";
 
@@ -54,6 +56,7 @@ function patchRouteInItinerary(
               duration_seconds: segment.duration_seconds,
               distance_meters: segment.distance_meters,
               encoded_polyline: segment.encoded_polyline,
+              estimate_basis: segment.estimate_basis ?? null,
             })),
           }
         : route
@@ -71,9 +74,21 @@ export function useItineraryState({
   const [itineraryError, setItineraryError] = useState<string | null>(null);
   const [addDayLoading, setAddDayLoading] = useState(false);
   const [generateDaysLoading, setGenerateDaysLoading] = useState(false);
-  const [itineraryActionError, setItineraryActionError] = useState<
-    string | null
-  >(null);
+  // Message + optional replay. `retry` is only ever set for idempotent
+  // actions (select option, reorder/move, set time period, generate days) so
+  // the banner never offers a "Try again" that would double-apply something.
+  const [actionFailure, setActionFailure] = useState<{
+    message: string;
+    retry: (() => void) | null;
+  } | null>(null);
+  const itineraryActionError = actionFailure?.message ?? null;
+  const itineraryActionRetry = actionFailure?.retry ?? null;
+  const setItineraryActionError = useCallback((message: string | null) => {
+    setActionFailure(message === null ? null : { message, retry: null });
+  }, []);
+  const failAction = useCallback((message: string, retry: () => void) => {
+    setActionFailure({ message, retry });
+  }, []);
   const [createOptionLoading, setCreateOptionLoading] = useState<string | null>(
     null
   );
@@ -86,6 +101,13 @@ export function useItineraryState({
   const hasFetchedRef = useRef(false);
   const calculatingRouteIdRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
+  // Latest tree, for retries that must recompute against fresh state.
+  const itineraryRef = useRef<ItineraryResponse | null>(null);
+  useEffect(() => {
+    itineraryRef.current = itinerary;
+  }, [itinerary]);
+  // Tail of the queue that serialises location-order commits (see commitOrder).
+  const reorderQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
 
   const fetchItinerary = useCallback(async () => {
     setItineraryError(null);
@@ -218,43 +240,48 @@ export function useItineraryState({
       const previous =
         itinerary?.days.find((day) => day.id === dayId)?.active_option_id ??
         null;
-      setItinerary((prev) => {
-        if (!prev) return prev;
-        return mutateDay(prev, dayId, (day) => ({
-          ...day,
-          active_option_id: optionId,
-        }));
-      });
-
-      void (async () => {
-        try {
-          await api.itinerary.updateDay(tripId, dayId, {
+      const attempt = () => {
+        setItineraryActionError(null);
+        setItinerary((prev) => {
+          if (!prev) return prev;
+          return mutateDay(prev, dayId, (day) => ({
+            ...day,
             active_option_id: optionId,
-          });
-        } catch (err) {
-          // Roll back to the previous pointer so the UI stays consistent
-          // with server state.
-          setItinerary((prev) => {
-            if (!prev) return prev;
-            return mutateDay(prev, dayId, (day) => ({
-              ...day,
-              active_option_id: previous,
-            }));
-          });
-          setItineraryActionError(
-            err instanceof Error
-              ? err.message
-              : "Failed to save option selection"
-          );
-        }
-      })();
+          }));
+        });
+
+        void (async () => {
+          try {
+            await api.itinerary.updateDay(tripId, dayId, {
+              active_option_id: optionId,
+            });
+          } catch (err) {
+            // Roll back to the previous pointer so the UI stays consistent
+            // with server state.
+            setItinerary((prev) => {
+              if (!prev) return prev;
+              return mutateDay(prev, dayId, (day) => ({
+                ...day,
+                active_option_id: previous,
+              }));
+            });
+            failAction(
+              err instanceof Error
+                ? err.message
+                : "Failed to save option selection",
+              attempt
+            );
+          }
+        })();
+      };
+      attempt();
     },
-    [itinerary, tripId]
+    [failAction, itinerary, setItineraryActionError, tripId]
   );
 
   const clearItineraryActionError = useCallback(() => {
     setItineraryActionError(null);
-  }, []);
+  }, [setItineraryActionError]);
 
   const handleAddDay = useCallback(async () => {
     setItineraryActionError(null);
@@ -269,33 +296,38 @@ export function useItineraryState({
     } finally {
       setAddDayLoading(false);
     }
-  }, [fetchItinerary, tripId]);
+  }, [fetchItinerary, setItineraryActionError, tripId]);
 
   const handleGenerateDays = useCallback(async () => {
-    setItineraryActionError(null);
-    setGenerateDaysLoading(true);
-    try {
-      await api.itinerary.generateDays(tripId);
-      await fetchItinerary();
-    } catch (err) {
-      if (
-        err &&
-        typeof err === "object" &&
-        "status" in err &&
-        (err as { status: number }).status === 409
-      ) {
-        setItineraryActionError(
-          "Trip already has days. Cannot generate from dates."
-        );
-      } else {
-        setItineraryActionError(
-          err instanceof Error ? err.message : "Failed to generate days"
-        );
+    const attempt = async () => {
+      setItineraryActionError(null);
+      setGenerateDaysLoading(true);
+      try {
+        await api.itinerary.generateDays(tripId);
+        await fetchItinerary();
+      } catch (err) {
+        if (
+          err &&
+          typeof err === "object" &&
+          "status" in err &&
+          (err as { status: number }).status === 409
+        ) {
+          // A conflict will not go away by replaying — no retry offered.
+          setItineraryActionError(
+            "Trip already has days. Cannot generate from dates."
+          );
+        } else {
+          failAction(
+            err instanceof Error ? err.message : "Failed to generate days",
+            () => void attempt()
+          );
+        }
+      } finally {
+        setGenerateDaysLoading(false);
       }
-    } finally {
-      setGenerateDaysLoading(false);
-    }
-  }, [fetchItinerary, tripId]);
+    };
+    await attempt();
+  }, [failAction, fetchItinerary, setItineraryActionError, tripId]);
 
   const handleSaveOptionDetails = useCallback(
     async (
@@ -331,7 +363,7 @@ export function useItineraryState({
           ),
       });
     },
-    [fetchItinerary, tripId]
+    [fetchItinerary, setItineraryActionError, tripId]
   );
 
   const handleUpdateDayDate = useCallback(
@@ -354,7 +386,7 @@ export function useItineraryState({
         );
       }
     },
-    [fetchItinerary, tripId]
+    [fetchItinerary, setItineraryActionError, tripId]
   );
 
   const handleCreateAlternative = useCallback(
@@ -405,7 +437,7 @@ export function useItineraryState({
         setCreateOptionLoading(null);
       }
     },
-    [fetchItinerary, tripId]
+    [fetchItinerary, setItineraryActionError, tripId]
   );
 
   const handleDeleteOption = useCallback(
@@ -433,7 +465,7 @@ export function useItineraryState({
           ),
       });
     },
-    [fetchItinerary, tripId]
+    [fetchItinerary, setItineraryActionError, tripId]
   );
 
   const handleAddLocationsToOption = useCallback(
@@ -493,7 +525,7 @@ export function useItineraryState({
         throw err;
       }
     },
-    [fetchItinerary, itinerary, locations, tripId]
+    [fetchItinerary, setItineraryActionError, itinerary, locations, tripId]
   );
 
   const handleRemoveLocationFromOption = useCallback(
@@ -552,7 +584,7 @@ export function useItineraryState({
         await fetchItinerary();
       }
     },
-    [fetchItinerary, tripId]
+    [fetchItinerary, setItineraryActionError, tripId]
   );
 
   const handleUpdateLocationTimePeriod = useCallback(
@@ -562,26 +594,32 @@ export function useItineraryState({
       olId: string,
       timePeriod: string
     ) => {
-      setItineraryActionError(null);
-      return withOptimisticUpdate({
-        setter: setItinerary,
-        optimisticUpdate: (prev) =>
-          mutateOptionLocation(prev, dayId, optionId, olId, (ol) => ({
-            ...ol,
-            time_period: timePeriod,
-          })),
-        serverCall: () =>
-          api.itinerary.updateOptionLocation(tripId, dayId, optionId, olId, {
-            time_period: timePeriod,
-          }),
-        refetch: fetchItinerary,
-        onError: (err) =>
-          setItineraryActionError(
-            err instanceof Error ? err.message : "Failed to update time of day"
-          ),
-      });
+      const attempt = async () => {
+        setItineraryActionError(null);
+        return withOptimisticUpdate({
+          setter: setItinerary,
+          optimisticUpdate: (prev) =>
+            mutateOptionLocation(prev, dayId, optionId, olId, (ol) => ({
+              ...ol,
+              time_period: timePeriod,
+            })),
+          serverCall: () =>
+            api.itinerary.updateOptionLocation(tripId, dayId, optionId, olId, {
+              time_period: timePeriod,
+            }),
+          refetch: fetchItinerary,
+          onError: (err) =>
+            failAction(
+              err instanceof Error
+                ? err.message
+                : "Failed to update time of day",
+              () => void attempt()
+            ),
+        });
+      };
+      return attempt();
     },
-    [fetchItinerary, tripId]
+    [failAction, fetchItinerary, setItineraryActionError, tripId]
   );
 
   const { fetchAndPatch: _fetchAndPatchRouteMetrics } =
@@ -654,49 +692,109 @@ export function useItineraryState({
           ),
       });
     },
-    [fetchItinerary, tripId]
+    [fetchItinerary, setItineraryActionError, tripId]
+  );
+
+  /**
+   * Single place that persists a new order (and optionally new periods) with
+   * ONE server call. `compute` is re-run on every attempt, so a retry works
+   * from the freshly rolled-back tree rather than a stale snapshot.
+   */
+  const commitOrder = useCallback(
+    async (
+      dayId: string,
+      optionId: string,
+      compute: (option: ItineraryOption) => {
+        olIds: string[];
+        timePeriods?: Record<string, TimePeriod>;
+      } | null
+    ): Promise<boolean> => {
+      const attempt = async (): Promise<boolean> => {
+        const option = itineraryRef.current?.days
+          .find((currentDay) => currentDay.id === dayId)
+          ?.options.find((currentOption) => currentOption.id === optionId);
+        if (!option) return false;
+        const plan = compute(option);
+        if (!plan) return false;
+        const { olIds, timePeriods } = plan;
+
+        const locationByOlId = new Map(
+          option.locations.map((location) => [location.id, location])
+        );
+        const reordered = olIds
+          .map((olId, index) => {
+            const location = locationByOlId.get(olId);
+            return location
+              ? {
+                  ...location,
+                  sort_order: index,
+                  time_period: timePeriods?.[olId] ?? location.time_period,
+                }
+              : null;
+          })
+          .filter(Boolean) as typeof option.locations;
+        if (reordered.length !== olIds.length) return false;
+
+        setItineraryActionError(null);
+        let failed = false;
+        await withOptimisticUpdate({
+          setter: setItinerary,
+          optimisticUpdate: (prev) =>
+            mutateOption(prev, dayId, optionId, (o) => ({
+              ...o,
+              locations: reordered,
+            })),
+          serverCall: () =>
+            api.itinerary.reorderOptionLocations(
+              tripId,
+              dayId,
+              optionId,
+              timePeriods && Object.keys(timePeriods).length > 0
+                ? { ol_ids: olIds, time_periods: timePeriods }
+                : { ol_ids: olIds }
+            ),
+          refetch: fetchItinerary,
+          onError: (err) => {
+            failed = true;
+            failAction(
+              err instanceof Error
+                ? err.message
+                : "Failed to reorder locations",
+              () => void attempt()
+            );
+          },
+        });
+        return !failed;
+      };
+      // Serialise order commits: a held arrow key fires several moves, and
+      // overlapping requests could land out of order or have one move's
+      // rollback wipe another's optimistic state. Each queued attempt reads
+      // the latest tree when it starts.
+      const run = reorderQueueRef.current.then(attempt);
+      reorderQueueRef.current = run.catch(() => false);
+      return run;
+    },
+    [failAction, fetchItinerary, setItineraryActionError, tripId]
+  );
+
+  const handleMoveOptionLocation = useCallback(
+    (
+      dayId: string,
+      optionId: string,
+      olId: string,
+      target: MoveTarget
+    ): Promise<boolean> =>
+      commitOrder(dayId, optionId, (option) =>
+        moveOptionLocation(option, olId, target)
+      ),
+    [commitOrder]
   );
 
   const handleReorderOptionLocations = useCallback(
     async (dayId: string, optionId: string, newOrderedOlIds: string[]) => {
-      if (!itinerary) return;
-      const day = itinerary.days.find((currentDay) => currentDay.id === dayId);
-      const option = day?.options.find(
-        (currentOption) => currentOption.id === optionId
-      );
-      if (!option) return;
-
-      const locationByOlId = new Map(
-        option.locations.map((location) => [location.id, location])
-      );
-      const reordered = newOrderedOlIds
-        .map((olId, index) => {
-          const location = locationByOlId.get(olId);
-          return location ? { ...location, sort_order: index } : null;
-        })
-        .filter(Boolean) as typeof option.locations;
-      if (reordered.length !== newOrderedOlIds.length) return;
-
-      setItineraryActionError(null);
-      return withOptimisticUpdate({
-        setter: setItinerary,
-        optimisticUpdate: (prev) =>
-          mutateOption(prev, dayId, optionId, (o) => ({
-            ...o,
-            locations: reordered,
-          })),
-        serverCall: () =>
-          api.itinerary.reorderOptionLocations(tripId, dayId, optionId, {
-            ol_ids: newOrderedOlIds,
-          }),
-        refetch: fetchItinerary,
-        onError: (err) =>
-          setItineraryActionError(
-            err instanceof Error ? err.message : "Failed to reorder locations"
-          ),
-      });
+      await commitOrder(dayId, optionId, () => ({ olIds: newOrderedOlIds }));
     },
-    [fetchItinerary, itinerary, tripId]
+    [commitOrder]
   );
 
   const handleScheduleLocationToDay = useCallback(
@@ -760,13 +858,15 @@ export function useItineraryState({
 
         void fetchItinerary();
       } catch (err) {
-        setItineraryError(
+        // Action error, not `itineraryError`: the refetch below clears the
+        // latter immediately, which made this failure invisible.
+        setItineraryActionError(
           err instanceof Error ? err.message : "Failed to schedule location"
         );
         void fetchItinerary();
       }
     },
-    [fetchItinerary, itinerary, locations, tripId]
+    [fetchItinerary, itinerary, locations, setItineraryActionError, tripId]
   );
 
   const syncLocationSummary = useCallback(
@@ -809,6 +909,7 @@ export function useItineraryState({
     itineraryLoading,
     itineraryError,
     itineraryActionError,
+    itineraryActionRetry,
     addDayLoading,
     generateDaysLoading,
     createOptionLoading,
@@ -834,6 +935,7 @@ export function useItineraryState({
     handleRetryRouteMetrics,
     handleDeleteRoute,
     handleReorderOptionLocations,
+    handleMoveOptionLocation,
     handleScheduleLocationToDay,
     syncLocationSummary,
     // These are implemented at the page level (trips/[id]/page.tsx) where

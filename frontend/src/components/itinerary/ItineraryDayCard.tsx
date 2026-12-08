@@ -1,20 +1,10 @@
 "use client";
 
-import type { CSSProperties } from "react";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   type ItineraryDay,
   type ItineraryOption,
-  type ItineraryOptionLocation,
   type Location,
 } from "@/lib/api";
 import { ItineraryDayHeader } from "@/components/itinerary/ItineraryDayHeader";
@@ -25,46 +15,20 @@ import {
 } from "@/components/itinerary/ItineraryRouteManager";
 import type { TransportMode } from "@/components/itinerary/itinerary-route-constants";
 import { AddLocationsToOptionDialog } from "@/components/itinerary/AddLocationsToOptionDialog";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
 import { useReadOnly } from "@/lib/read-only-context";
-import { Sunrise, Sun, Sunset, Moon, Plus } from "lucide-react";
-
-const TIME_META: Record<
-  string,
-  {
-    label: string;
-    icon: React.ComponentType<{ className?: string; size?: number | string }>;
-    bg: string;
-    text: string;
-  }
-> = {
-  morning: {
-    label: "Morning",
-    icon: Sunrise,
-    bg: "bg-time-morning-bg",
-    text: "text-time-morning-text",
-  },
-  afternoon: {
-    label: "Afternoon",
-    icon: Sun,
-    bg: "bg-time-afternoon-bg",
-    text: "text-time-afternoon-text",
-  },
-  evening: {
-    label: "Evening",
-    icon: Sunset,
-    bg: "bg-time-evening-bg",
-    text: "text-time-evening-text",
-  },
-  night: {
-    label: "Night",
-    icon: Moon,
-    bg: "bg-time-night-bg",
-    text: "text-time-night-text",
-  },
-};
+import {
+  TIME_PERIOD_LABELS,
+  normalizeTimePeriod,
+  type TimePeriod,
+} from "@/lib/itinerary-derived";
+import {
+  moveOptionLocation,
+  resolveRowMove,
+  type MoveTarget,
+  type RowMove,
+} from "@/lib/itinerary-mutations";
+import { Plus } from "lucide-react";
 
 import { ROUTE_COLORS } from "@/components/itinerary/itinerary-route-constants";
 export { ROUTE_COLORS };
@@ -123,6 +87,18 @@ export interface ItineraryDayCardProps {
     optionId: string,
     locationIds: string[]
   ) => void;
+  /**
+   * Move one stop to a period + position (drag, menu, Alt+Arrow). Resolve
+   * `false` when the move failed and was rolled back; anything else counts as
+   * success. When omitted, same-period moves fall back to
+   * `onReorderLocations`.
+   */
+  onMoveLocation?: (
+    dayId: string,
+    optionId: string,
+    olId: string,
+    target: MoveTarget
+  ) => Promise<boolean | void> | void;
   onDeleteRoute?: (dayId: string, optionId: string, routeId: string) => void;
   onRouteCreated?: (
     dayId: string,
@@ -175,6 +151,7 @@ export function ItineraryDayCard({
   onRemoveLocation,
   onUpdateTimePeriod,
   onReorderLocations,
+  onMoveLocation,
   onDeleteRoute,
   onRouteCreated,
   onRetryRouteMetrics,
@@ -201,7 +178,6 @@ export function ItineraryDayCard({
   const safeSaveOptionDetails = onSaveOptionDetails ?? noopVoid;
   const safeRemoveLocation = onRemoveLocation ?? noopVoid;
   const safeUpdateTimePeriod = onUpdateTimePeriod ?? noopVoid;
-  const safeReorderLocations = onReorderLocations ?? noopVoid;
   const safeRouteCreated = onRouteCreated ?? noopAsync;
   const safeRetryRouteMetrics = onRetryRouteMetrics ?? noopVoid;
   const alreadyAdded = useMemo(
@@ -285,51 +261,32 @@ export function ItineraryDayCard({
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropId, setDropId] = useState<string | null>(null);
 
-  // Time picker
-  const [tpOpen, setTpOpen] = useState<string | null>(null);
-  const [tpPos, setTpPos] = useState<{
-    top?: number;
-    bottom?: number;
-    left: number;
-  } | null>(null);
-  const tpTrigger = useRef<HTMLDivElement | null>(null);
-  const tpDrop = useRef<HTMLDivElement | null>(null);
-
-  useLayoutEffect(() => {
-    if (!tpOpen) {
-      setTpPos(null);
-      return;
-    }
-    const el = tpTrigger.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const below = window.innerHeight - r.bottom;
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - 168));
-    setTpPos(
-      below < 200
-        ? { bottom: window.innerHeight - r.top + 4, left }
-        : { top: r.bottom + 4, left }
-    );
-  }, [tpOpen]);
-
-  useEffect(() => {
-    if (!tpOpen) return;
-    const c = () => setTpOpen(null);
-    document.addEventListener("scroll", c, true);
-    return () => document.removeEventListener("scroll", c, true);
-  }, [tpOpen]);
-  useEffect(() => {
-    if (!tpOpen) return;
-    const h = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (tpTrigger.current?.contains(t) || tpDrop.current?.contains(t)) return;
-      setTpOpen(null);
-    };
-    document.addEventListener("mousedown", h, true);
-    return () => document.removeEventListener("mousedown", h, true);
-  }, [tpOpen]);
-
   const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // Live region + focus restoration for moves. A moved row can remount in
+  // another section (or the DOM node is re-inserted), which drops focus.
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const pendingFocus = useRef<{ olId: string; attr: string } | null>(null);
+  const lastFocusTick = useRef(0);
+  const [focusTick, setFocusTick] = useState(0);
+
+  useEffect(() => {
+    const pending = pendingFocus.current;
+    if (!pending) return;
+    const settled = focusTick !== lastFocusTick.current;
+    lastFocusTick.current = focusTick;
+    const target = Array.from(
+      cardRef.current?.querySelectorAll<HTMLElement>(`[${pending.attr}]`) ?? []
+    ).find((el) => el.getAttribute(pending.attr) === pending.olId);
+    const active = document.activeElement;
+    // Only restore when focus was lost (or is stranded in the closing menu);
+    // never pull focus away from somewhere the user moved on to.
+    const focusLost =
+      !active || active === document.body || !!active.closest('[role="menu"]');
+    if (target && focusLost) target.focus();
+    if (settled) pendingFocus.current = null;
+  }, [currentOption, focusTick]);
 
   const sorted = useMemo(
     () =>
@@ -340,6 +297,52 @@ export function ItineraryDayCard({
         : [],
     [currentOption]
   );
+
+  async function performMove(olId: string, target: MoveTarget) {
+    if (readOnly || !currentOption) return;
+    const result = moveOptionLocation(currentOption, olId, target);
+    if (!result) return;
+    const name =
+      currentOption.locations.find((l) => l.id === olId)?.location.name ??
+      "Stop";
+
+    let ok: boolean;
+    if (onMoveLocation) {
+      pendingFocus.current = { olId, attr: "data-ol-grip" };
+      ok =
+        (await onMoveLocation(day.id, currentOption.id, olId, target)) !==
+        false;
+    } else if (
+      onReorderLocations &&
+      Object.keys(result.timePeriods).length === 0
+    ) {
+      onReorderLocations(day.id, currentOption.id, result.olIds);
+      ok = true;
+    } else {
+      return;
+    }
+
+    setAnnouncement(
+      ok
+        ? `${name} moved to ${TIME_PERIOD_LABELS[result.toPeriod]}, position ${result.position} of ${result.periodCount}`
+        : `Couldn't move ${name}. Order restored.`
+    );
+    setFocusTick((t) => t + 1);
+  }
+
+  function handleRowMove(olId: string, move: RowMove) {
+    if (!currentOption) return;
+    const target = resolveRowMove(currentOption, olId, move);
+    if (target) void performMove(olId, target);
+  }
+
+  function handleSetTimePeriod(olId: string, period: TimePeriod) {
+    if (!currentOption) return;
+    pendingFocus.current = { olId, attr: "data-ol-time" };
+    safeUpdateTimePeriod(day.id, currentOption.id, olId, period);
+    // The row re-renders in another section; restore focus to its chip.
+    setFocusTick((t) => t + 1);
+  }
 
   // Drag handlers
   function onDragStart(locId: string, e: React.DragEvent) {
@@ -360,51 +363,30 @@ export function ItineraryDayCard({
     e.preventDefault();
     setDropId(null);
     // Defense in depth: read-only viewers shouldn't have draggable items in
-    // the first place (`ItineraryDayTimeline` gates `draggable` on context),
-    // but guard here too so a future regression can't silently fire a
-    // reorder request.
-    if (readOnly || !dragId || !currentOption || dragId === targetId) {
-      setDragId(null);
-      return;
-    }
-    const fi = sorted.findIndex((l) => l.id === dragId);
-    const ti = sorted.findIndex((l) => l.id === targetId);
-    if (fi < 0 || ti < 0) {
-      setDragId(null);
-      return;
-    }
-    const arr = [...sorted];
-    const [rm] = arr.splice(fi, 1);
-    arr.splice(ti > fi ? ti - 1 : ti, 0, rm);
+    // the first place, but guard here too so a future regression can't
+    // silently fire a reorder request.
+    const draggedId = dragId;
     setDragId(null);
-    safeReorderLocations(
-      day.id,
-      currentOption.id,
-      arr.map((l) => l.id)
-    );
+    if (readOnly || !draggedId || !currentOption || draggedId === targetId) {
+      return;
+    }
+    const targetRow = currentOption.locations.find((l) => l.id === targetId);
+    if (!targetRow) return;
+    // Dropping on a row means "put it here": the target row's period AND
+    // position, so what you see after the drop matches where you dropped.
+    void performMove(draggedId, {
+      toPeriod: normalizeTimePeriod(targetRow.time_period),
+      beforeOlId: targetId,
+    });
   }
 
-  function onDropAtEnd(e: React.DragEvent) {
+  function onDropAtEnd(period: TimePeriod, e: React.DragEvent) {
     e.preventDefault();
     setDropId(null);
-    if (readOnly || !dragId || !currentOption) {
-      setDragId(null);
-      return;
-    }
-    const fi = sorted.findIndex((l) => l.id === dragId);
-    if (fi < 0 || fi === sorted.length - 1) {
-      setDragId(null);
-      return;
-    }
-    const arr = [...sorted];
-    const [rm] = arr.splice(fi, 1);
-    arr.push(rm);
+    const draggedId = dragId;
     setDragId(null);
-    safeReorderLocations(
-      day.id,
-      currentOption.id,
-      arr.map((l) => l.id)
-    );
+    if (readOnly || !draggedId || !currentOption) return;
+    void performMove(draggedId, { toPeriod: period, beforeOlId: "end" });
   }
 
   async function handleSaveRoute(
@@ -456,79 +438,9 @@ export function ItineraryDayCard({
     onDeleteRoute?.(day.id, currentOption.id, routeId);
   }
 
-  // Time picker portal
-  const tpPortal =
-    tpOpen && tpPos && currentOption
-      ? (() => {
-          const ol = sorted.find((l) => l.id === tpOpen);
-          if (!ol) return null;
-          const style: CSSProperties = {
-            position: "fixed",
-            left: tpPos.left,
-            zIndex: 9999,
-            width: 160,
-            ...(tpPos.top !== undefined
-              ? { top: tpPos.top }
-              : { bottom: tpPos.bottom }),
-          };
-          return createPortal(
-            <div
-              ref={tpDrop}
-              className="rounded-md border border-border bg-popover p-1 text-xs shadow-md"
-              style={style}
-              role="listbox"
-              aria-label="Select time of day"
-            >
-              {(["morning", "afternoon", "evening", "night"] as const).map(
-                (k) => {
-                  const m = TIME_META[k];
-                  const I = m.icon;
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      role="option"
-                      aria-selected={k === (ol.time_period || "morning")}
-                      className={cn(
-                        "flex w-full items-center gap-1.5 rounded-sm px-2 py-1.5 text-left",
-                        k === (ol.time_period || "morning")
-                          ? "bg-accent"
-                          : "hover:bg-accent"
-                      )}
-                      onClick={() => {
-                        setTpOpen(null);
-                        safeUpdateTimePeriod(
-                          day.id,
-                          currentOption.id,
-                          ol.id,
-                          k
-                        );
-                      }}
-                    >
-                      <span
-                        className={cn(
-                          "flex h-5 w-5 items-center justify-center rounded-full",
-                          m.bg,
-                          m.text
-                        )}
-                      >
-                        <I className="h-3 w-3" size={12} />
-                      </span>
-                      <span>{m.label}</span>
-                    </button>
-                  );
-                }
-              )}
-            </div>,
-            document.body
-          );
-        })()
-      : null;
-
   return (
     <>
-      {tpPortal}
-      <Card>
+      <Card ref={cardRef}>
         <CardHeader className="pb-2">
           <ItineraryDayHeader
             day={day}
@@ -580,8 +492,6 @@ export function ItineraryDayCard({
                 dropId={dropId}
                 isPickMode={builderMode !== null}
                 pickIds={pickIds}
-                tpOpen={tpOpen}
-                tpTrigger={tpTrigger}
                 currentOptionId={currentOption.id}
                 dayId={day.id}
                 dayDate={day.date ?? null}
@@ -600,10 +510,15 @@ export function ItineraryDayCard({
                 onInspectLocation={(locationId) =>
                   onInspectLocation(day.id, locationId)
                 }
-                onToggleTimePicker={(locationId) =>
-                  setTpOpen((current) =>
-                    current === locationId ? null : locationId
-                  )
+                onSetTimePeriod={
+                  readOnly || !onUpdateTimePeriod
+                    ? undefined
+                    : handleSetTimePeriod
+                }
+                onMoveLocation={
+                  readOnly || !(onMoveLocation || onReorderLocations)
+                    ? undefined
+                    : handleRowMove
                 }
                 onRemoveLocation={safeRemoveLocation}
                 onLocationHover={onLocationHover}
@@ -612,12 +527,8 @@ export function ItineraryDayCard({
                 onSaveBookingDetails={onSaveBookingDetails}
                 tripMembers={tripMembers}
                 tripId={tripId}
-                onDropAtEnd={(e) => {
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                  setDropId("__end__");
-                  onDropAtEnd(e);
-                }}
+                onDropAtEnd={onDropAtEnd}
+                onEndZoneDragOver={(period) => setDropId(`__end__:${period}`)}
               />
 
               <ItineraryRouteManager
@@ -656,6 +567,9 @@ export function ItineraryDayCard({
           {!currentOption && (
             <p className="text-sm text-muted-foreground">No locations</p>
           )}
+          <div role="status" aria-live="polite" className="sr-only">
+            {announcement}
+          </div>
         </CardContent>
       </Card>
     </>

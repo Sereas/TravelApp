@@ -401,6 +401,7 @@ export function ItineraryTab({
     itineraryLoading,
     itineraryError,
     itineraryActionError,
+    itineraryActionRetry,
     addDayLoading,
     generateDaysLoading,
     createOptionLoading,
@@ -467,12 +468,9 @@ export function ItineraryTab({
   );
 
   return (
-    <section
-      id="tab-panel-itinerary"
-      role="tabpanel"
-      aria-labelledby="tab-itinerary"
-      aria-label="Itinerary"
-    >
+    // No tabpanel semantics here: TripView's Radix Tabs content wrapper
+    // already provides role="tabpanel", its id and aria-labelledby.
+    <section aria-label="Itinerary">
       {itineraryLoading && (
         <div className="flex justify-center py-12">
           <LoadingSpinner size="lg" />
@@ -484,7 +482,10 @@ export function ItineraryTab({
       {itineraryActionError && !itineraryLoading && (
         <ErrorBanner
           message={itineraryActionError}
-          onRetry={clearItineraryActionError}
+          // "Try again" only when the state can genuinely replay the failed
+          // action; otherwise the honest label is "Dismiss".
+          onRetry={itineraryActionRetry ?? undefined}
+          onDismiss={clearItineraryActionError}
         />
       )}
       {!itineraryLoading && !itineraryError && itinerary?.days.length === 0 && (
@@ -673,6 +674,9 @@ export function ItineraryTab({
                         }
                         onReorderLocations={
                           itineraryMutations?.handleReorderOptionLocations
+                        }
+                        onMoveLocation={
+                          itineraryMutations?.handleMoveOptionLocation
                         }
                         onDeleteRoute={itineraryMutations?.handleDeleteRoute}
                         onRouteCreated={itineraryMutations?.handleRouteCreated}

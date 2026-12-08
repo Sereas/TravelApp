@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from slowapi.util import get_remote_address
 
 from backend.app.core.config import get_settings
+from backend.app.core.db_errors import error_log_fields, rpc_error_text
 from backend.app.core.rate_limit import get_user_rate_limit_key, limiter
 from backend.app.db.supabase import get_supabase_client
 from backend.app.dependencies import get_current_user_email, get_current_user_id
@@ -32,7 +33,7 @@ trip_router = APIRouter(prefix="/trips", tags=["trip-members"])
 
 
 @trip_router.get("/{trip_id}/members", response_model=list[TripMemberResponse])
-async def list_members(
+def list_members(
     trip_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
     supabase=Depends(get_supabase_client),
@@ -54,7 +55,7 @@ async def list_members(
     status_code=status.HTTP_201_CREATED,
 )
 @limiter.limit("10/minute", key_func=get_user_rate_limit_key)
-async def create_invitation(
+def create_invitation(
     request: Request,
     trip_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
@@ -117,7 +118,7 @@ async def create_invitation(
 
 
 @trip_router.get("/{trip_id}/invitations", response_model=list[InviteLinkResponse])
-async def list_invitations(
+def list_invitations(
     trip_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
     supabase=Depends(get_supabase_client),
@@ -150,7 +151,7 @@ async def list_invitations(
     "/{trip_id}/invitations/{invitation_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def revoke_invitation(
+def revoke_invitation(
     trip_id: UUID,
     invitation_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
@@ -179,51 +180,54 @@ async def revoke_invitation(
     "/{trip_id}/members/{member_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-async def remove_member(
+def remove_member(
     trip_id: UUID,
     member_id: UUID,
     user_id: UUID = Depends(get_current_user_id),
     supabase=Depends(get_supabase_client),
 ):
-    """Remove a member. Owner can remove editors; editors can remove themselves."""
-    role = _ensure_resource_chain(supabase, trip_id, user_id)
+    """Remove a member. Owner can remove editors; editors can remove themselves.
 
-    # Fetch the target member
-    result = (
-        supabase.table("trip_members")
-        .select("id, user_id, role")
-        .eq("id", str(member_id))
-        .eq("trip_id", str(trip_id))
-        .execute()
-    )
-    if not result.data:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
-
-    target = result.data[0]
-    target_user_id = target["user_id"]
-    target_role = target["role"]
-
-    # Owner cannot be removed
-    if target_role == "owner":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot remove the trip owner",
-        )
-
-    # Editor can only remove themselves
-    if role != "owner" and str(target_user_id) != str(user_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the owner can remove other members",
-        )
-
-    supabase.table("trip_members").delete().eq("id", str(member_id)).eq(
-        "trip_id", str(trip_id)
-    ).execute()
+    One RPC round-trip: access check, member lock, delete and (when an owner removes
+    someone else) revocation of the trip's active invite links all happen in one transaction.
+    """
+    try:
+        supabase.rpc(
+            "remove_trip_member",
+            {
+                "p_trip_id": str(trip_id),
+                "p_user_id": str(user_id),
+                "p_member_id": str(member_id),
+            },
+        ).execute()
+    except Exception as exc:
+        text = rpc_error_text(exc)
+        if "ACCESS_DENIED" in text:
+            logger.warning("member_remove_denied", trip_id=str(trip_id), error_category="auth")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Resource not found or not owned",
+            ) from None
+        if "MEMBER_NOT_FOUND" in text:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Member not found"
+            ) from None
+        if "OWNER_CANNOT_BE_REMOVED" in text:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot remove the trip owner",
+            ) from None
+        if "FORBIDDEN" in text:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the owner can remove other members",
+            ) from None
+        logger.error("member_remove_failed", trip_id=str(trip_id), **error_log_fields(exc))
+        raise
     logger.info(
         "member_removed",
         trip_id=str(trip_id),
-        removed_user_id=str(target_user_id),
+        member_id=str(member_id),
         by_user_id=str(user_id),
     )
 
@@ -236,7 +240,7 @@ invite_router = APIRouter(tags=["invitations"])
 
 @invite_router.get("/invitations/{token}", response_model=InvitePreviewResponse)
 @limiter.limit("30/minute", key_func=get_remote_address)
-async def get_invite_preview(
+def get_invite_preview(
     request: Request,
     token: Annotated[str, Path(max_length=128)],
     supabase=Depends(get_supabase_client),
@@ -263,7 +267,7 @@ async def get_invite_preview(
 
 @invite_router.post("/invitations/{token}/accept", response_model=InviteAcceptResponse)
 @limiter.limit("5/minute", key_func=get_user_rate_limit_key)
-async def accept_invitation(
+def accept_invitation(
     request: Request,
     token: Annotated[str, Path(max_length=128)],
     user_id: UUID = Depends(get_current_user_id),
@@ -310,7 +314,7 @@ async def accept_invitation(
                 status_code=status.HTTP_409_CONFLICT, detail="Already a member"
             ) from exc
         # M5 fix: don't leak raw DB errors
-        logger.exception("accept_invitation_error", user_id=str(user_id), error=err_msg)
+        logger.error("accept_invitation_error", user_id=str(user_id), **error_log_fields(exc))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to accept invitation",

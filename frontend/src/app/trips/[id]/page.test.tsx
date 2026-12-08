@@ -60,6 +60,7 @@ vi.mock("next/navigation", () => ({
 const mockGetTrip = vi.fn();
 const mockListLocations = vi.fn();
 const mockUpdateTrip = vi.fn();
+const mockChangeDates = vi.fn();
 const mockDeleteTrip = vi.fn();
 const mockAddLocation = vi.fn();
 const mockUpdateLocation = vi.fn();
@@ -85,6 +86,7 @@ vi.mock("@/lib/api", () => ({
     trips: {
       get: (...args: unknown[]) => mockGetTrip(...args),
       update: (...args: unknown[]) => mockUpdateTrip(...args),
+      changeDates: (...args: unknown[]) => mockChangeDates(...args),
       delete: (...args: unknown[]) => mockDeleteTrip(...args),
     },
     locations: {
@@ -113,10 +115,16 @@ vi.mock("@/lib/api", () => ({
   },
   ApiError: class ApiError extends Error {
     status: number;
-    constructor(message: string, status: number) {
+    detail?: unknown;
+    constructor(message: string, status: number, detail?: unknown) {
       super(message);
       this.name = "ApiError";
       this.status = status;
+      this.detail = detail;
+    }
+    get code(): string | undefined {
+      const d = this.detail as { code?: string } | undefined;
+      return d && typeof d === "object" ? d.code : undefined;
     }
   },
 }));
@@ -682,6 +690,16 @@ describe("TripDetailPage", () => {
       expect(mockDeleteLocation).toHaveBeenCalled();
     });
     expect(await screen.findByText("Delete failed")).toBeInTheDocument();
+    // The failure is shown in place: the trip view is NOT replaced by the
+    // full-page error screen, and the location is still listed.
+    expect(
+      screen.getByRole("heading", { name: "Eiffel Tower" })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /try again/i })
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+    expect(screen.queryByText("Delete failed")).not.toBeInTheDocument();
   });
 
   // --- Slice 13: Itinerary tab (read-only) ---
@@ -705,7 +723,9 @@ describe("TripDetailPage", () => {
 
     await screen.findByText("Paris Summer");
     const budgetTab = screen.getByRole("tab", { name: /budget/i });
-    expect(budgetTab).toHaveAttribute("aria-disabled", "true");
+    // Radix disables the trigger natively (`disabled` + `data-disabled`).
+    expect(budgetTab).toBeDisabled();
+    expect(budgetTab).toHaveAttribute("data-disabled");
   });
 
   it("shows Documents tab as disabled", async () => {
@@ -715,7 +735,9 @@ describe("TripDetailPage", () => {
 
     await screen.findByText("Paris Summer");
     const documentsTab = screen.getByRole("tab", { name: /documents/i });
-    expect(documentsTab).toHaveAttribute("aria-disabled", "true");
+    // Radix disables the trigger natively (`disabled` + `data-disabled`).
+    expect(documentsTab).toBeDisabled();
+    expect(documentsTab).toHaveAttribute("data-disabled");
   });
 
   it("does NOT show Trip Summary card on the Locations tab", async () => {
@@ -899,8 +921,8 @@ describe("TripDetailPage", () => {
     });
     await userEvent.click(morningButton);
 
-    const eveningOption = await screen.findByRole("option", {
-      name: /evening/i,
+    const eveningOption = await screen.findByRole("menuitemradio", {
+      name: "Evening",
     });
     await userEvent.click(eveningOption);
 
@@ -1405,11 +1427,11 @@ describe("TripDetailPage", () => {
       await screen.findByRole("button", { name: /^main plan$/i })
     );
     await userEvent.click(
-      await screen.findByRole("button", { name: /add plan/i })
+      await screen.findByRole("menuitem", { name: /add plan/i })
     );
     // Type a name and submit
     await userEvent.type(
-      screen.getByPlaceholderText(/new plan name/i),
+      await screen.findByPlaceholderText(/new plan name/i),
       "Beach route"
     );
     await userEvent.click(screen.getByRole("button", { name: /^create$/i }));
@@ -1513,13 +1535,17 @@ describe("TripDetailPage", () => {
     await userEvent.click(screen.getByRole("tab", { name: /itinerary/i }));
     await screen.findByText("Mon, Jun 1");
 
-    await userEvent.click(screen.getByText("Main plan"));
-    await userEvent.click(screen.getByRole("option", { name: /plan 1/i }));
+    await userEvent.click(screen.getByRole("button", { name: /^main plan$/i }));
+    await userEvent.click(
+      screen.getByRole("menuitemradio", { name: /plan 1/i })
+    );
 
-    // Re-open the dropdown to access rename/delete actions
-    await userEvent.click(screen.getByText("Plan 1"));
+    // Re-open the menu on the non-main plan to access delete
+    await userEvent.click(screen.getByRole("button", { name: /^plan 1$/i }));
 
-    const deleteBtn = screen.getByRole("button", { name: /delete plan/i });
+    const deleteBtn = await screen.findByRole("menuitem", {
+      name: /delete plan/i,
+    });
     expect(deleteBtn).toBeInTheDocument();
 
     await userEvent.click(deleteBtn);
@@ -1717,14 +1743,17 @@ describe("TripDetailPage", () => {
       expect(screen.getAllByRole("grid").length).toBeGreaterThanOrEqual(1);
     });
 
-    it("calls the update API after selecting a new date range", async () => {
+    it("calls the single changeDates endpoint after selecting a new date range", async () => {
       mockGetTrip.mockResolvedValue(sampleTrip);
       mockListLocations.mockResolvedValue([]);
       mockGetItinerary.mockResolvedValue({ days: [] });
-      mockUpdateTrip.mockResolvedValue({
-        ...sampleTrip,
-        start_date: "2026-06-10",
-        end_date: "2026-06-20",
+      mockChangeDates.mockResolvedValue({
+        status: "applied",
+        trip: {
+          ...sampleTrip,
+          start_date: "2026-06-10",
+          end_date: "2026-06-20",
+        },
       });
       render(<TripDetailPage />);
 
@@ -1740,14 +1769,19 @@ describe("TripDetailPage", () => {
       await userEvent.click(june20);
 
       await waitFor(() => {
-        expect(mockUpdateTrip).toHaveBeenCalledWith(
+        expect(mockChangeDates).toHaveBeenCalledWith(
           "trip-1",
           expect.objectContaining({
+            expected_start_date: "2026-06-01",
+            expected_end_date: "2026-06-15",
             start_date: "2026-06-10",
             end_date: "2026-06-20",
+            reconcile: "auto",
           })
         );
       });
+      expect(mockChangeDates).toHaveBeenCalledTimes(1);
+      expect(mockUpdateTrip).not.toHaveBeenCalled();
     });
   });
 

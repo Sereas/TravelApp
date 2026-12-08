@@ -5,19 +5,40 @@ from datetime import date as date_type
 from datetime import datetime
 from datetime import time as time_type
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from backend.app.utils.safe_url import safe_attribution_uri
 from backend.app.utils.url_validation import URLValidationError, validate_google_maps_url
 
 # Google Places photo resource names follow: places/<place_id>/photos/<photo_id>
 _PHOTO_RESOURCE_RE = re.compile(r"^places/[A-Za-z0-9_\-]+/photos/[A-Za-z0-9_\-]+$")
 
 
+_TRIP_NAME_MAX = 255
+
+# Request bounds (M8). Generous: far above anything the UI produces, but finite so a single
+# request cannot ask the database to process an unbounded list.
+_MAX_REORDER_IDS = 500  # days / options / option-locations in one reorder or reconcile
+MAX_BATCH_OPTION_LOCATIONS = 200  # one batch-add; list import itself is capped separately
+_MAX_ROUTE_STOPS = 200
+_MAX_PARTY_MEMBERS = 50
+_MAX_CLEAR_FIELDS = 20
+_MAX_SORT_ORDER = 1_000_000
+_MAX_OPTION_INDEX = 1000
+_MAX_OFFSET_DAYS = 36_500
+_ROUTE_LABEL_MAX = 255
+_GOOGLE_PLACE_ID_MAX = 512  # matches AutocompleteSuggestionDTO.place_id
+_GOOGLE_SOURCE_TYPE_MAX = 100
+
+
 class CreateTripBody(BaseModel):
     """Request body for POST create-trip."""
 
-    name: str = Field(..., min_length=1, description="Trip display name (required)")
+    name: str = Field(
+        ..., min_length=1, max_length=_TRIP_NAME_MAX, description="Trip display name (required)"
+    )
     start_date: date_type | None = None
     end_date: date_type | None = None
 
@@ -156,11 +177,24 @@ class AddLocationBody(_LocationFieldsMixin):
         description="One of: no, yes, yes_done",
     )
     category: str | None = None
-    google_place_id: str | None = None
-    google_source_type: str | None = None
+    google_place_id: str | None = Field(None, max_length=_GOOGLE_PLACE_ID_MAX)
+    google_source_type: str | None = Field(None, max_length=_GOOGLE_SOURCE_TYPE_MAX)
     latitude: float | None = Field(None, ge=-90.0, le=90.0)
     longitude: float | None = Field(None, ge=-180.0, le=180.0)
     photo_resource_name: str | None = None
+
+    @model_validator(mode="after")
+    def _photo_belongs_to_place(self):
+        # place_photos is a global cache keyed by google_place_id (first writer wins):
+        # without this a member could cache an arbitrary photo under a famous place id
+        # and have it shown to every other user of that place.
+        if (
+            self.photo_resource_name
+            and self.google_place_id
+            and not self.photo_resource_name.startswith(f"places/{self.google_place_id}/photos/")
+        ):
+            raise ValueError("photo_resource_name does not belong to google_place_id")
+        return self
 
 
 class LocationResponse(BaseModel):
@@ -189,13 +223,71 @@ class LocationResponse(BaseModel):
     attribution_uri: str | None = None
     created_at: str | None = None
 
+    @field_validator("attribution_uri")
+    @classmethod
+    def _safe_attribution_uri(cls, v: str | None) -> str | None:
+        return safe_attribution_uri(v)
+
 
 class UpdateTripBody(BaseModel):
     """Request body for PATCH update-trip."""
 
-    name: str | None = Field(None, min_length=1, description="New trip display name")
+    name: str | None = Field(
+        None, min_length=1, max_length=_TRIP_NAME_MAX, description="New trip display name"
+    )
     start_date: date_type | None = None
     end_date: date_type | None = None
+
+
+class ChangeTripDatesBody(BaseModel):
+    """Request body for POST /trips/{id}/dates (atomic, compare-and-swap date change).
+
+    ``expected_*`` are what the client currently shows; the server rejects the
+    request with 409 TRIP_DATES_CONFLICT when the stored dates differ.
+    ``start_date`` / ``end_date`` are the new values (null clears a date).
+    """
+
+    expected_start_date: date_type | None = Field(
+        ..., description="Start date the client currently shows (null = none)"
+    )
+    expected_end_date: date_type | None = Field(
+        ..., description="End date the client currently shows (null = none)"
+    )
+    start_date: date_type | None = Field(..., description="New start date (null clears it)")
+    end_date: date_type | None = Field(..., description="New end date (null clears it)")
+    reconcile: Literal["auto", "shift", "per_day"] = Field(
+        "auto",
+        description=(
+            "auto: delete empty out-of-range days, 409 RECONCILE_REQUIRED if any has stops; "
+            "shift: shift dated days by offset_days first; "
+            "per_day: delete_day_ids / keep_day_ids must cover the non-empty out-of-range days"
+        ),
+    )
+    offset_days: int | None = Field(
+        None, ge=-36500, le=36500, description="Shift only; default = new start - expected start"
+    )
+    delete_day_ids: list[UUID] = Field(default_factory=list, max_length=_MAX_REORDER_IDS)
+    keep_day_ids: list[UUID] = Field(
+        default_factory=list,
+        max_length=_MAX_REORDER_IDS,
+        description="per_day only; the day's date is cleared",
+    )
+    generate_missing_days: bool = False
+
+    @model_validator(mode="after")
+    def _validate_range_and_lists(self):
+        if self.start_date and self.end_date and self.start_date > self.end_date:
+            raise ValueError("start_date must not be after end_date")
+        if set(self.delete_day_ids) & set(self.keep_day_ids):
+            raise ValueError("delete_day_ids and keep_day_ids must not overlap")
+        return self
+
+
+class ChangeTripDatesResponse(BaseModel):
+    """Response for POST /trips/{id}/dates."""
+
+    status: Literal["applied", "unchanged"]
+    trip: TripResponse
 
 
 class UpdateLocationBody(_LocationFieldsMixin):
@@ -215,8 +307,8 @@ class UpdateLocationBody(_LocationFieldsMixin):
     useful_link: str | None = Field(None, max_length=_LOCATION_USEFUL_LINK_MAX)
     requires_booking: str | None = None
     category: str | None = None
-    google_place_id: str | None = None
-    google_source_type: str | None = None
+    google_place_id: str | None = Field(None, max_length=_GOOGLE_PLACE_ID_MAX)
+    google_source_type: str | None = Field(None, max_length=_GOOGLE_SOURCE_TYPE_MAX)
 
 
 # -------- Itinerary schemas (trip_days, day_options, option_locations) --------
@@ -238,9 +330,10 @@ class UpdateDayBody(BaseModel):
     sort_order: int | None = Field(
         None,
         ge=0,
+        le=_MAX_SORT_ORDER,
         description="Optional for single-item move; reorder endpoint preferred.",
     )
-    active_option_id: str | None = Field(
+    active_option_id: UUID | None = Field(
         None,
         description=(
             "UUID of the option to mark as the day's active (user-selected) "
@@ -272,7 +365,7 @@ class ReassignDayDateBody(BaseModel):
     """Request body for POST reassign-day-date."""
 
     new_date: date_type = Field(..., description="The new date to assign to this day")
-    option_id: str = Field(..., description="The currently selected option to move")
+    option_id: UUID = Field(..., description="The currently selected option to move")
 
 
 class ReconcileDaysBody(BaseModel):
@@ -282,10 +375,15 @@ class ReconcileDaysBody(BaseModel):
         ..., description="Action to take on affected days"
     )
     offset_days: int | None = Field(
-        None, description="Number of days to shift (required for 'shift' action)"
+        None,
+        ge=-_MAX_OFFSET_DAYS,
+        le=_MAX_OFFSET_DAYS,
+        description="Number of days to shift (required for 'shift' action)",
     )
-    day_ids: list[str] | None = Field(
-        None, description="Day IDs to affect (required for 'clear_dates' and 'delete')"
+    day_ids: list[UUID] | None = Field(
+        None,
+        max_length=_MAX_REORDER_IDS,
+        description="Day IDs to affect (required for 'clear_dates' and 'delete')",
     )
 
     @model_validator(mode="after")
@@ -300,7 +398,9 @@ class ReconcileDaysBody(BaseModel):
 class ReorderDaysBody(BaseModel):
     """Request body for PATCH reorder-days."""
 
-    day_ids: list[str] = Field(..., min_length=1, description="Ordered list of day UUIDs")
+    day_ids: list[UUID] = Field(
+        ..., min_length=1, max_length=_MAX_REORDER_IDS, description="Ordered list of day UUIDs"
+    )
 
 
 class CreateOptionBody(BaseModel):
@@ -324,6 +424,7 @@ class UpdateOptionBody(BaseModel):
     option_index: int | None = Field(
         None,
         ge=1,
+        le=_MAX_OPTION_INDEX,
         description="New index within the day; 1 = main option.",
     )
     starting_city: str | None = Field(None, max_length=255)
@@ -346,14 +447,19 @@ class OptionResponse(BaseModel):
 class ReorderOptionsBody(BaseModel):
     """Request body for PATCH reorder options."""
 
-    option_ids: list[str] = Field(..., min_length=1, description="Ordered list of option UUIDs")
+    option_ids: list[UUID] = Field(
+        ...,
+        min_length=1,
+        max_length=_MAX_REORDER_IDS,
+        description="Ordered list of option UUIDs",
+    )
 
 
 class AddOptionLocationBody(BaseModel):
     """Request body for POST add option-location (single)."""
 
-    location_id: str = Field(..., description="Location UUID to attach to this option")
-    sort_order: int = Field(..., ge=0, description="Order within the option")
+    location_id: UUID = Field(..., description="Location UUID to attach to this option")
+    sort_order: int = Field(..., ge=0, le=_MAX_SORT_ORDER, description="Order within the option")
     time_period: str = Field(
         ...,
         description="One of: morning, afternoon, evening, night.",
@@ -371,7 +477,7 @@ class AddOptionLocationBody(BaseModel):
 class UpdateOptionLocationBody(BaseModel):
     """Request body for PATCH update option-location link."""
 
-    sort_order: int | None = Field(None, ge=0)
+    sort_order: int | None = Field(None, ge=0, le=_MAX_SORT_ORDER)
     time_period: str | None = None
 
     @field_validator("time_period")
@@ -388,9 +494,34 @@ class UpdateOptionLocationBody(BaseModel):
 class ReorderOptionLocationsBody(BaseModel):
     """Request body for PATCH reorder option-locations."""
 
-    ol_ids: list[str] = Field(
-        ..., min_length=1, description="Ordered list of option_locations.id values"
+    ol_ids: list[UUID] = Field(
+        ...,
+        min_length=1,
+        max_length=_MAX_REORDER_IDS,
+        description="Ordered list of option_locations.id values",
     )
+    time_periods: dict[UUID, str] | None = Field(
+        None,
+        description=(
+            "Optional map {ol_id: time_period}. Applied together with the new order in one "
+            "atomic write. Every key must be one of ol_ids; omitted = order only."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _validate_time_periods(self):
+        if not self.time_periods:
+            return self
+        allowed = {"morning", "afternoon", "evening", "night"}
+        if len(self.time_periods) > _MAX_REORDER_IDS:
+            raise ValueError(f"time_periods may have at most {_MAX_REORDER_IDS} entries")
+        ids = set(self.ol_ids)
+        for key, period in self.time_periods.items():
+            if key not in ids:
+                raise ValueError("time_periods keys must be present in ol_ids")
+            if period not in allowed:
+                raise ValueError(f"time_period must be one of: {sorted(allowed)}")
+        return self
 
 
 class BookingSummary(BaseModel):
@@ -428,6 +559,11 @@ class LocationSummary(BaseModel):
     attribution_name: str | None = None
     attribution_uri: str | None = None
     booking: BookingSummary | None = None
+
+    @field_validator("attribution_uri")
+    @classmethod
+    def _safe_attribution_uri(cls, v: str | None) -> str | None:
+        return safe_attribution_uri(v)
 
 
 class OptionLocationResponse(BaseModel):
@@ -642,9 +778,12 @@ class CreateRouteBody(BaseModel):
     """Request body for POST create-route."""
 
     transport_mode: str = Field(..., description="One of: walk, drive, transit")
-    label: str | None = None
-    option_location_ids: list[str] = Field(
-        ..., min_length=2, description="Ordered stop option_location UUIDs"
+    label: str | None = Field(None, max_length=_ROUTE_LABEL_MAX)
+    option_location_ids: list[UUID] = Field(
+        ...,
+        min_length=2,
+        max_length=_MAX_ROUTE_STOPS,
+        description="Ordered stop option_location UUIDs",
     )
 
     @field_validator("transport_mode")
@@ -659,9 +798,12 @@ class UpdateRouteBody(BaseModel):
     """Request body for PATCH update-route. All fields optional."""
 
     transport_mode: str | None = None
-    label: str | None = None
-    option_location_ids: list[str] | None = Field(
-        None, min_length=2, description="Ordered stop option_location UUIDs"
+    label: str | None = Field(None, max_length=_ROUTE_LABEL_MAX)
+    option_location_ids: list[UUID] | None = Field(
+        None,
+        min_length=2,
+        max_length=_MAX_ROUTE_STOPS,
+        description="Ordered stop option_location UUIDs",
     )
 
     @field_validator("transport_mode")
@@ -733,6 +875,16 @@ class RouteSegmentResponse(BaseModel):
     error_message: str | None = None
     provider_http_status: int | None = Field(None, description="e.g. 403, 500")
     next_retry_at: str | None = Field(None, description="ISO8601; next eligible retry on view")
+    estimate_basis: Literal["departure_now"] | None = Field(
+        None,
+        description=(
+            "Transit only: the duration was calculated for leaving at calculation time, "
+            "not for a chosen travel day"
+        ),
+    )
+    calculated_at: datetime | None = Field(
+        None, description="When the cached estimate was computed (segment_cache.calculated_at)"
+    )
 
 
 class SharedTripInfo(BaseModel):
@@ -752,8 +904,12 @@ class ShareTripResponse(BaseModel):
     expires_at: datetime | None = None
 
 
-class SharedLocationSummary(BaseModel):
-    """Location info for public shared view (no added_by_email)."""
+class PublicLocationSummary(BaseModel):
+    """Public (share-link) location: explicit allowlist, no booking or private fields.
+
+    Deliberately has NO booking / requires_booking / google_place_id / created_by /
+    added_by_* fields, so a SQL mistake cannot leak them through the API layer.
+    """
 
     id: str
     name: str
@@ -764,24 +920,65 @@ class SharedLocationSummary(BaseModel):
     note: str | None = None
     working_hours: str | None = None
     useful_link: str | None = None
-    requires_booking: str | None = None
     latitude: float | None = None
     longitude: float | None = None
     image_url: str | None = None
     user_image_url: str | None = None
+    user_image_crop: dict | None = None
     attribution_name: str | None = None
     attribution_uri: str | None = None
-    booking_status: str | None = None
-    booking_time: str | None = None
-    booking_confirmation_code: str | None = None
+
+    @field_validator("attribution_uri")
+    @classmethod
+    def _safe_attribution_uri(cls, v: str | None) -> str | None:
+        return safe_attribution_uri(v)
+
+
+class PublicItineraryOptionLocation(BaseModel):
+    """Public itinerary node: a stop inside an option."""
+
+    id: str
+    location_id: str
+    sort_order: int
+    time_period: str
+    location: PublicLocationSummary
+
+
+class PublicItineraryOption(BaseModel):
+    """Public itinerary node: option (no created_by). ItineraryRoute carries no private data."""
+
+    id: str
+    option_index: int
+    starting_city: str | None = None
+    ending_city: str | None = None
+    created_at: datetime | None = None
+    locations: list[PublicItineraryOptionLocation] = Field(default_factory=list)
+    routes: list[ItineraryRoute] = Field(default_factory=list)
+
+
+class PublicItineraryDay(BaseModel):
+    """Public itinerary node: day."""
+
+    id: str
+    date: date_type | None = None
+    sort_order: int
+    created_at: datetime | None = None
+    active_option_id: str | None = None
+    options: list[PublicItineraryOption] = Field(default_factory=list)
+
+
+class PublicItineraryResponse(BaseModel):
+    """Public itinerary tree."""
+
+    days: list[PublicItineraryDay] = Field(default_factory=list)
 
 
 class SharedTripResponse(BaseModel):
-    """Full public shared trip view: trip info + locations + itinerary."""
+    """Full public shared trip view: trip info + locations + itinerary (allowlisted)."""
 
     trip: SharedTripInfo
-    locations: list[SharedLocationSummary]
-    itinerary: ItineraryResponse
+    locations: list[PublicLocationSummary]
+    itinerary: PublicItineraryResponse
 
 
 class RouteWithSegmentsResponse(BaseModel):
@@ -838,6 +1035,9 @@ class ImportGoogleListResponse(BaseModel):
     imported: list[ImportedLocationSummary]
     existing: list[ImportedLocationSummary]
     failed: list[ImportedLocationSummary]
+    # True when the Google quota ran out mid-import (C6): already-resolved
+    # places were still saved.
+    quota_exhausted: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -906,7 +1106,7 @@ _CURRENCY_PATTERN = r"^[A-Z]{3}$"
 class PartyMember(BaseModel):
     """One member of the booking party."""
 
-    member_id: str | None = Field(
+    member_id: UUID | None = Field(
         None, description="trip_members.id UUID, or null for non-app guests"
     )
     name: str = Field(..., min_length=1, max_length=255)
@@ -923,9 +1123,9 @@ class UpsertBookingBody(BaseModel):
 
     status: str | None = Field(None, description="pending | confirmed | cancelled")
     booking_time: time_type | None = None
-    party_size: int | None = Field(None, gt=0)
-    party_members: list[PartyMember] | None = None
-    booked_by_member_id: str | None = Field(
+    party_size: int | None = Field(None, gt=0, le=10_000)
+    party_members: list[PartyMember] | None = Field(None, max_length=_MAX_PARTY_MEMBERS)
+    booked_by_member_id: UUID | None = Field(
         None, description="trip_members.id of the person who booked"
     )
     booked_by_name: str | None = Field(None, max_length=255)
@@ -938,6 +1138,7 @@ class UpsertBookingBody(BaseModel):
     booking_date_end: date_type | None = None
     clear_fields: list[str] | None = Field(
         None,
+        max_length=_MAX_CLEAR_FIELDS,
         description=(
             "Field names to explicitly set to NULL. "
             "Valid names: booking_time, party_size, party_members, "

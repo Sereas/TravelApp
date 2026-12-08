@@ -10,9 +10,10 @@ pass-through to the Places API (New):
 
 All three funnel through the shared kill-switch + daily-quota guard in
 ``backend.app.core.google_guard`` so cost exposure is centrally capped.
+The quota is RESERVED before the billable provider call starts; a refused
+reservation (429) never reaches Google, and cache hits never reserve.
 """
 
-import asyncio
 import re as _re
 import time
 from uuid import UUID
@@ -20,14 +21,12 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.clients.google_places import GooglePlacesClient, PlaceResolution
 from backend.app.core.config import get_settings
-from backend.app.core.google_guard import (
-    bump_google_quota,
-    bump_google_quota_sync,
-    ensure_google_allowed,
-)
+from backend.app.core.db_errors import error_log_fields
+from backend.app.core.google_guard import ensure_google_allowed, reserve_google_quota
 from backend.app.core.rate_limit import limiter
 from backend.app.db.supabase import get_supabase_client
 from backend.app.dependencies import get_current_user_id, get_google_places_client
@@ -201,22 +200,24 @@ async def preview_location_from_google_link(
     google_link = (body.google_link or "").strip()
     if not google_link:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="google_link must not be empty",
         )
 
     # Phase 1: resolve URL → place_id (FREE)
     try:
-        place_id = places_client.resolve_place_id_from_link(google_link)
+        place_id = await run_in_threadpool(places_client.resolve_place_id_from_link, google_link)
     except Exception as exc:
-        logger.warning("google_preview_failed", error=str(exc), error_category="external_api")
+        logger.warning(
+            "google_preview_failed", error_category="external_api", **error_log_fields(exc)
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Could not resolve Google Maps link",
         ) from exc
 
     # Phase 2: cache check
-    cached = lookup_cached_place(supabase, place_id)
+    cached = await run_in_threadpool(lookup_cached_place, supabase, place_id)
     if cached is not None:
         logger.info(
             "google_preview_cache_hit",
@@ -235,11 +236,13 @@ async def preview_location_from_google_link(
         )
 
     # Phase 3: cache miss — paid Place Details call
-    await bump_google_quota(supabase, user_id, "preview", settings.google_daily_cap_preview)
+    await run_in_threadpool(reserve_google_quota, supabase, user_id, "preview")
     try:
-        resolved = places_client.get_place_by_id(place_id)
+        resolved = await run_in_threadpool(places_client.get_place_by_id, place_id)
     except Exception as exc:
-        logger.warning("google_preview_failed", error=str(exc), error_category="external_api")
+        logger.warning(
+            "google_preview_failed", error_category="external_api", **error_log_fields(exc)
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Could not resolve Google Maps link",
@@ -298,7 +301,8 @@ async def autocomplete_locations(
     Google's structured prediction format and are free to render.
 
     Rate-limit: 60/min/user (SlowAPI burst) plus a daily cap enforced via
-    ``bump_google_usage`` to bound sustained cost exposure.
+    ``reserve_google_usage`` (per-user and project-wide) to bound sustained
+    cost exposure.
     """
     settings = get_settings()
     ensure_google_allowed(settings, "autocomplete")
@@ -311,45 +315,32 @@ async def autocomplete_locations(
             body.location_bias.radius_m,
         )
 
-    # Run quota check and Places API call concurrently to shave ~150-200ms
-    # off every typeahead response. Uses return_exceptions=True so that a
-    # 429 from the quota thread doesn't leave the Places thread's exception
-    # as an unraisable warning in the thread pool.
+    # Reserve first, spend second: the provider call only starts once the
+    # reservation has succeeded, so a request refused by quota never costs
+    # money. Both blocking calls run off the event loop.
+    await run_in_threadpool(reserve_google_quota, supabase, user_id, "autocomplete")
+
     start = time.perf_counter()
-    quota_result, places_result = await asyncio.gather(
-        asyncio.to_thread(
-            bump_google_quota_sync,
-            supabase,
-            user_id,
-            "autocomplete",
-            settings.google_daily_cap_autocomplete,
-        ),
-        asyncio.to_thread(
-            places_client.autocomplete,
-            body.input,
-            session_token=body.session_token,
-            language=body.language,
-            region=body.region,
-            location_bias=location_bias_tuple,
-        ),
-        return_exceptions=True,
-    )
-    # Quota failure takes priority (429); Places failure is a 400.
-    if isinstance(quota_result, HTTPException):
-        raise quota_result
-    if isinstance(quota_result, BaseException):
-        raise quota_result
-    if isinstance(places_result, BaseException):
+    try:
+        raw_suggestions = await run_in_threadpool(
+            lambda: places_client.autocomplete(
+                body.input,
+                session_token=body.session_token,
+                language=body.language,
+                region=body.region,
+                location_bias=location_bias_tuple,
+            )
+        )
+    except Exception as exc:
         logger.warning(
             "places_autocomplete_failed",
-            error=str(places_result),
             error_category="external_api",
+            **error_log_fields(exc),
         )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Autocomplete request failed",
-        ) from places_result
-    raw_suggestions = places_result
+        ) from exc
     duration_ms = round((time.perf_counter() - start) * 1000, 1)
 
     logger.info(
@@ -402,7 +393,7 @@ async def resolve_place(
     ensure_google_allowed(settings, "resolve")
 
     # --- Cache check (before quota bump) ---
-    cached = lookup_cached_place(supabase, body.place_id)
+    cached = await run_in_threadpool(lookup_cached_place, supabase, body.place_id)
     if cached is not None:
         logger.info(
             "places_resolve_cache_hit",
@@ -421,19 +412,21 @@ async def resolve_place(
         )
 
     # --- Cache miss: call Google API ---
-    await bump_google_quota(supabase, user_id, "resolve", settings.google_daily_cap_resolve)
+    await run_in_threadpool(reserve_google_quota, supabase, user_id, "resolve")
 
     start = time.perf_counter()
     try:
-        resolved = places_client.get_place_by_id(
-            body.place_id,
-            session_token=body.session_token,
+        resolved = await run_in_threadpool(
+            lambda: places_client.get_place_by_id(
+                body.place_id,
+                session_token=body.session_token,
+            )
         )
     except Exception as exc:
         logger.warning(
             "places_resolve_failed",
-            error=str(exc),
             error_category="external_api",
+            **error_log_fields(exc),
         )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

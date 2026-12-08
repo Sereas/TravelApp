@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from backend.app.db.supabase import get_supabase_client
 from backend.app.dependencies import get_current_user_id
@@ -20,6 +21,12 @@ from backend.app.main import app
 TRIP_ID = str(uuid4())
 LOCATION_ID = str(uuid4())
 TEST_USER_ID = "11111111-2222-3333-4444-555555555555"
+
+
+def _real_image(fmt: str) -> bytes:
+    buf = BytesIO()
+    Image.new("RGB", (32, 24), (10, 120, 200)).save(buf, format=fmt)
+    return buf.getvalue()
 
 
 def _make_mock_supabase():
@@ -128,7 +135,7 @@ class TestMagicByteValidation:
         app.dependency_overrides[get_supabase_client] = lambda: _make_mock_supabase()
         try:
             # JFIF JPEG header: FF D8 FF E0
-            jpeg_payload = b"\xff\xd8\xff\xe0" + b"\x00" * 1020
+            jpeg_payload = _real_image("JPEG")
             resp = client.post(
                 f"/api/v1/trips/{TRIP_ID}/locations/{LOCATION_ID}/photo",
                 files={"file": ("photo.jpg", BytesIO(jpeg_payload), "image/jpeg")},
@@ -143,7 +150,7 @@ class TestMagicByteValidation:
         """A file with valid PNG magic bytes (\\x89PNG\\r\\n) must not be rejected."""
         app.dependency_overrides[get_supabase_client] = lambda: _make_mock_supabase()
         try:
-            png_payload = b"\x89PNG\r\n\x1a\n" + b"\x00" * 1016
+            png_payload = _real_image("PNG")
             resp = client.post(
                 f"/api/v1/trips/{TRIP_ID}/locations/{LOCATION_ID}/photo",
                 files={"file": ("photo.png", BytesIO(png_payload), "image/png")},
@@ -158,8 +165,7 @@ class TestMagicByteValidation:
         """A file with valid WebP magic bytes (RIFF....WEBP) must not be rejected."""
         app.dependency_overrides[get_supabase_client] = lambda: _make_mock_supabase()
         try:
-            # RIFF header + WEBP marker; minimal but structurally correct signature
-            webp_payload = b"RIFF\x00\x00\x00\x00WEBP" + b"\x00" * 1012
+            webp_payload = _real_image("WEBP")
             resp = client.post(
                 f"/api/v1/trips/{TRIP_ID}/locations/{LOCATION_ID}/photo",
                 files={"file": ("photo.webp", BytesIO(webp_payload), "image/webp")},
@@ -195,7 +201,7 @@ class TestCropDataValidation:
 
     import json
 
-    JPEG_PAYLOAD = b"\xff\xd8\xff\xe0" + b"\x00" * 1020
+    JPEG_PAYLOAD = _real_image("JPEG")
 
     def _upload(self, client, crop_data=None):
         app.dependency_overrides[get_supabase_client] = lambda: _make_mock_supabase()
@@ -251,8 +257,7 @@ class TestCropDataValidation:
         resp = self._upload(client, crop_data=json.dumps(crop))
         assert resp.status_code == 422
 
-    def test_cache_buster_in_url(self, client):
+    def test_url_is_unique_object_path_without_cache_buster(self, client):
         resp = self._upload(client)
         assert resp.status_code == 200
-        url = resp.json()["user_image_url"]
-        assert "?v=" in url
+        assert "?v=" not in resp.json()["user_image_url"]

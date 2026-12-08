@@ -54,11 +54,14 @@ def test_update_option_body_accepts_city_and_created_by():
 
 
 def test_add_option_location_body_time_period_enum_validation():
-    ok = AddOptionLocationBody(location_id="loc1", sort_order=0, time_period="morning")
+    loc = "11111111-2222-3333-4444-555555555555"
+    ok = AddOptionLocationBody(location_id=loc, sort_order=0, time_period="morning")
     assert ok.time_period == "morning"
 
     with pytest.raises(ValueError):
-        AddOptionLocationBody(location_id="loc1", sort_order=0, time_period="invalid")
+        AddOptionLocationBody(location_id=loc, sort_order=0, time_period="invalid")
+    with pytest.raises(ValueError):
+        AddOptionLocationBody(location_id="loc1", sort_order=0, time_period="morning")
 
 
 def test_update_option_location_body_time_period_optional_validation():

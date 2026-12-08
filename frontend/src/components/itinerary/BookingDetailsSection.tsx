@@ -10,6 +10,7 @@ import {
 import type { TripMember } from "@/lib/api/types";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { safeHttpUrl } from "@/lib/safe-url";
 import {
   Popover,
   PopoverContent,
@@ -22,7 +23,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  CircleAlert,
   Clock,
   User,
   Link2,
@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { Calendar } from "@/components/ui/calendar";
 import { LoadingSpinner } from "@/components/feedback/LoadingSpinner";
+import { SaveStatus } from "@/components/feedback/SaveStatus";
 import { format, parse } from "date-fns";
 
 /* ------------------------------------------------------------------ */
@@ -171,10 +172,7 @@ function formatTime(hhmm: string): string {
 }
 
 /** Format booking date(s) compactly: "Jun 15" or "Jun 15 – 18" or "Jun 15 – Jul 2". */
-function formatDateRange(
-  start: string | null,
-  end: string | null
-): string {
+function formatDateRange(start: string | null, end: string | null): string {
   if (!start) return "";
   const s = new Date(start + "T00:00:00");
   const sMonth = s.toLocaleDateString(undefined, { month: "short" });
@@ -208,7 +206,7 @@ function formatPrice(amount: number | null, currency: string | null): string {
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout>>();
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
@@ -261,7 +259,10 @@ function BookedByPicker({
       : null);
 
   return (
-    <Popover open={disabled ? false : open} onOpenChange={disabled ? undefined : setOpen}>
+    <Popover
+      open={disabled ? false : open}
+      onOpenChange={disabled ? undefined : setOpen}
+    >
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -372,7 +373,7 @@ function TimeInput({
   const hhRef = useRef<HTMLInputElement>(null);
   const mmRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const blurTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const savedRef = useRef(defaultValue);
 
   // Sync when external value changes (different booking loaded)
@@ -622,7 +623,9 @@ function BookingDatePicker({
         >
           <CalendarDays size={11} className="shrink-0 opacity-50" />
           <span className="whitespace-nowrap">
-            {value ? format(isoToDate(value), "MMM d, yyyy") : displayPlaceholder}
+            {value
+              ? format(isoToDate(value), "MMM d, yyyy")
+              : displayPlaceholder}
           </span>
           {value && onClear && !disabled && (
             <span
@@ -667,6 +670,25 @@ function BookingDatePicker({
   );
 }
 
+/** Say what was not saved, e.g. "Time: Failed to save". */
+function describeFailure(payload: BookingUpsertPayload, msg: string): string {
+  const keys = [...Object.keys(payload), ...(payload.clear_fields ?? [])];
+  const labels: [string, string][] = [
+    ["booking_time", "Time"],
+    ["booking_date", "Date"],
+    ["party_members", "Guests"],
+    ["booked_by", "Who booked"],
+    ["price_", "Cost"],
+    ["confirmation_code", "Confirmation code"],
+    ["booking_url", "Link"],
+    ["status", "Status"],
+  ];
+  const label = labels.find(([prefix]) =>
+    keys.some((k) => k.startsWith(prefix))
+  )?.[1];
+  return label ? `${label}: ${msg}` : msg;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Main component                                                     */
 /* ------------------------------------------------------------------ */
@@ -688,7 +710,10 @@ export function BookingDetailsSection({
   const [currencySearch, setCurrencySearch] = useState("");
   const [currencyOpen, setCurrencyOpen] = useState(false);
   const priceRef = useRef<HTMLInputElement>(null);
-  const errorTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const [failedPayload, setFailedPayload] =
+    useState<BookingUpsertPayload | null>(null);
+  const [justSaved, setJustSaved] = useState(false);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const enterEditOnCreateRef = useRef(false);
 
   // Local state for booking details — initialized from prop, updated on save.
@@ -700,7 +725,31 @@ export function BookingDetailsSection({
   const [fetchedForId, setFetchedForId] = useState<string | null>(null);
 
   // Merge prop booking with local overrides
-  const merged: BookingData | null = booking ? { ...booking, ...local } : null;
+  // While a save error is shown, picker fields (not typed text inputs, which
+  // are uncontrolled and keep their own draft) display the attempted value.
+  const attempt = error && failedPayload ? failedPayload : null;
+  const attemptOverlay: Partial<BookingData> = {};
+  if (attempt) {
+    if (attempt.booking_date_start !== undefined)
+      attemptOverlay.booking_date_start = attempt.booking_date_start;
+    if (attempt.booking_date_end !== undefined)
+      attemptOverlay.booking_date_end = attempt.booking_date_end;
+    if (attempt.party_members !== undefined)
+      attemptOverlay.party_members = attempt.party_members;
+    if (attempt.booked_by_member_id !== undefined)
+      attemptOverlay.booked_by_member_id = attempt.booked_by_member_id;
+    if (attempt.booked_by_name !== undefined)
+      attemptOverlay.booked_by_name = attempt.booked_by_name;
+    if (attempt.clear_fields?.includes("booking_date_start")) {
+      attemptOverlay.booking_date_start = null;
+      attemptOverlay.booking_date_end = null;
+    }
+    if (attempt.clear_fields?.includes("booking_date_end"))
+      attemptOverlay.booking_date_end = null;
+  }
+  const merged: BookingData | null = booking
+    ? { ...booking, ...local, ...attemptOverlay }
+    : null;
 
   // Reset local state when the prop booking ID changes (different location).
   // Skip the editing reset when we just created a booking (enterEditOnCreateRef).
@@ -753,7 +802,7 @@ export function BookingDetailsSection({
     }
   }, [tripId, locationId, booking?.id, fetchedForId]);
 
-  useEffect(() => () => clearTimeout(errorTimerRef.current), []);
+  useEffect(() => () => clearTimeout(savedTimerRef.current), []);
 
   // Local currency state for the price editor
   const [editCurrency, setEditCurrency] = useState(
@@ -774,11 +823,20 @@ export function BookingDetailsSection({
   }, [fetchFullBooking]);
 
   /* ---- Save helper ---- */
+  const markSaved = useCallback(() => {
+    setJustSaved(true);
+    clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = setTimeout(() => setJustSaved(false), 2000);
+  }, []);
+
   const saveField = useCallback(
     async (payload: BookingUpsertPayload) => {
       if (!onSave) return;
+      clearTimeout(savedTimerRef.current);
+      setJustSaved(false);
       setSaving(true);
       setError(null);
+      setFailedPayload(null);
       try {
         await onSave(payload);
         // Update local state with saved values so UI reflects them
@@ -792,42 +850,82 @@ export function BookingDetailsSection({
           }
           return next;
         });
+        markSaved();
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to save";
-        setError(msg);
-        clearTimeout(errorTimerRef.current);
-        errorTimerRef.current = setTimeout(() => setError(null), 3000);
+        // Persistent until retried, dismissed or superseded by a new save.
+        setFailedPayload(payload);
+        setError(describeFailure(payload, msg));
       } finally {
         setSaving(false);
       }
     },
-    [onSave]
+    [onSave, markSaved]
   );
+
+  const createBooking = useCallback(async () => {
+    setSaving(true);
+    setError(null);
+    setFailedPayload(null);
+    try {
+      await onSave?.({ status: "pending" });
+      enterEditOnCreateRef.current = true;
+      setEditing(true);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to create booking";
+      setFailedPayload({ status: "pending" });
+      setError(`Booking was not created: ${msg}`);
+    } finally {
+      setSaving(false);
+    }
+  }, [onSave]);
+
+  const retryFailed = useCallback(() => {
+    if (!failedPayload) return;
+    if (!booking) {
+      void createBooking();
+    } else {
+      void saveField(failedPayload);
+    }
+  }, [failedPayload, booking, createBooking, saveField]);
+
+  // Dismiss hides the message only; typed text lives in uncontrolled inputs
+  // and is never reset here.
+  const dismissError = useCallback(() => {
+    setError(null);
+    setFailedPayload(null);
+  }, []);
+
+  const saveState = saving
+    ? "saving"
+    : error
+      ? "error"
+      : justSaved
+        ? "saved"
+        : "idle";
 
   /* ---- No booking: show add button ---- */
   if (!merged) {
     if (!canEdit) return null;
     return (
-      <button
-        type="button"
-        onClick={async () => {
-          try {
-            await onSave?.({ status: "pending" });
-            enterEditOnCreateRef.current = true;
-            setEditing(true);
-          } catch (err) {
-            const msg =
-              err instanceof Error ? err.message : "Failed to create booking";
-            setError(msg);
-            clearTimeout(errorTimerRef.current);
-            errorTimerRef.current = setTimeout(() => setError(null), 3000);
-          }
-        }}
-        className="flex items-center gap-1.5 text-xs text-muted-foreground/50 transition-colors hover:text-muted-foreground"
-      >
-        <Ticket size={11} className="shrink-0" />
-        Add booking details...
-      </button>
+      <div className="flex flex-col items-start gap-1">
+        <button
+          type="button"
+          onClick={() => void createBooking()}
+          disabled={saving}
+          className="flex items-center gap-1.5 text-xs text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+        >
+          <Ticket size={11} className="shrink-0" />
+          Add booking details...
+        </button>
+        <SaveStatus
+          status={saveState === "error" ? "error" : "idle"}
+          message={error ?? undefined}
+          onRetry={retryFailed}
+          onDismiss={dismissError}
+        />
+      </div>
     );
   }
 
@@ -841,7 +939,8 @@ export function BookingDetailsSection({
       : (merged.party_size ?? 0);
   const hasParty = partyCount > 0;
   const hasBookedBy = !!merged.booked_by_name || !!merged.booked_by_member_id;
-  const hasUrl = !!merged.booking_url;
+  const safeBookingUrl = safeHttpUrl(merged.booking_url);
+  const hasUrl = !!safeBookingUrl;
   const hasDate = !!merged.booking_date_start;
   const timeDisplay = hasTime
     ? formatTime(extractTime(merged.booking_time))
@@ -934,15 +1033,25 @@ export function BookingDetailsSection({
         <div
           className={cn(
             "flex items-center gap-2 border py-1 pl-2 transition-colors duration-150",
-            hasConfCode ? "rounded-l-md border-r-0 pr-2.5" : "rounded-md pr-2.5",
+            hasConfCode
+              ? "rounded-l-md border-r-0 pr-2.5"
+              : "rounded-md pr-2.5",
             isConfirmed
               ? "border-booking-done-border bg-booking-done-bg text-booking-done-text"
               : "border-booking-pending-border bg-booking-pending-bg text-booking-pending-text",
-            canEdit && isConfirmed && "group-hover/booking:bg-booking-done-border/30",
-            canEdit && !isConfirmed && "group-hover/booking:bg-booking-pending-border/30"
+            canEdit &&
+              isConfirmed &&
+              "group-hover/booking:bg-booking-done-border/30",
+            canEdit &&
+              !isConfirmed &&
+              "group-hover/booking:bg-booking-pending-border/30"
           )}
         >
-          <Ticket size={11} className="shrink-0 opacity-50" aria-hidden="true" />
+          <Ticket
+            size={11}
+            className="shrink-0 opacity-50"
+            aria-hidden="true"
+          />
 
           {fragments.map((frag, i) => (
             <span key={i} className="flex items-center gap-2">
@@ -966,7 +1075,9 @@ export function BookingDetailsSection({
             <div
               className={cn(
                 "flex h-[26px] w-px flex-col items-center justify-evenly",
-                isConfirmed ? "bg-booking-done-border" : "bg-booking-pending-border"
+                isConfirmed
+                  ? "bg-booking-done-border"
+                  : "bg-booking-pending-border"
               )}
               aria-hidden="true"
             >
@@ -984,8 +1095,12 @@ export function BookingDetailsSection({
                 isConfirmed
                   ? "border-booking-done-border bg-booking-done-bg/60"
                   : "border-booking-pending-border bg-booking-pending-bg/60",
-                canEdit && isConfirmed && "group-hover/booking:bg-booking-done-border/20",
-                canEdit && !isConfirmed && "group-hover/booking:bg-booking-pending-border/20"
+                canEdit &&
+                  isConfirmed &&
+                  "group-hover/booking:bg-booking-done-border/20",
+                canEdit &&
+                  !isConfirmed &&
+                  "group-hover/booking:bg-booking-pending-border/20"
               )}
             >
               <span className="font-mono text-[10px] font-medium tracking-tight opacity-70">
@@ -1044,6 +1159,7 @@ export function BookingDetailsSection({
               className="h-3 w-3 text-muted-foreground/40"
             />
           )}
+          {saveState !== "error" && <SaveStatus status={saveState} />}
         </div>
         <button
           type="button"
@@ -1055,12 +1171,16 @@ export function BookingDetailsSection({
         </button>
       </div>
 
-      {/* Error banner */}
-      {error && (
-        <p className="mx-3 mb-2 flex items-center gap-1.5 rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
-          <CircleAlert size={11} className="shrink-0" />
-          {error}
-        </p>
+      {/* Save error: persistent until retried, dismissed or superseded */}
+      {saveState === "error" && (
+        <div className="mx-3 mb-2 rounded-md bg-destructive/10 px-2.5 py-1.5">
+          <SaveStatus
+            status="error"
+            message={error ?? undefined}
+            onRetry={retryFailed}
+            onDismiss={dismissError}
+          />
+        </div>
       )}
 
       {/* === Booking fields section === */}
@@ -1116,7 +1236,8 @@ export function BookingDetailsSection({
               />
             </div>
           ) : (
-            merged.booking_date_start && !saving && (
+            merged.booking_date_start &&
+            !saving && (
               <button
                 type="button"
                 onClick={() => setShowEndDate(true)}
@@ -1169,10 +1290,13 @@ export function BookingDetailsSection({
               Cost
             </label>
             <div className="flex w-[14ch] items-center">
-              <Popover open={currencyOpen} onOpenChange={(next) => {
-                if (!next) setCurrencySearch("");
-                setCurrencyOpen(next);
-              }}>
+              <Popover
+                open={currencyOpen}
+                onOpenChange={(next) => {
+                  if (!next) setCurrencySearch("");
+                  setCurrencyOpen(next);
+                }}
+              >
                 <PopoverTrigger asChild>
                   <button
                     type="button"
@@ -1198,34 +1322,46 @@ export function BookingDetailsSection({
                     />
                   </div>
                   <div className="max-h-48 overflow-y-auto p-1">
-                  {CURRENCIES.filter((c) => {
-                    if (!currencySearch) return true;
-                    const q = currencySearch.toLowerCase();
-                    return c.code.toLowerCase().includes(q) || c.name.toLowerCase().includes(q);
-                  }).map((c) => (
-                    <button
-                      key={c.code}
-                      type="button"
-                      onClick={() => {
-                        setEditCurrency(c.code);
-                        setCurrencySearch("");
-                        setCurrencyOpen(false);
-                        // Save currency immediately with current price
-                        const currentPrice = priceRef.current?.value.trim();
-                        const amount = currentPrice ? parseFloat(currentPrice) : merged.price_amount;
-                        if (amount != null) {
-                          saveField({ price_currency: c.code, price_amount: amount });
-                        }
-                      }}
-                      className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/60",
-                        c.code === editCurrency && "bg-muted/40 font-medium"
-                      )}
-                    >
-                      <span className="w-8 shrink-0 font-medium">{c.code}</span>
-                      <span className="min-w-0 truncate text-muted-foreground">{c.name}</span>
-                    </button>
-                  ))}
+                    {CURRENCIES.filter((c) => {
+                      if (!currencySearch) return true;
+                      const q = currencySearch.toLowerCase();
+                      return (
+                        c.code.toLowerCase().includes(q) ||
+                        c.name.toLowerCase().includes(q)
+                      );
+                    }).map((c) => (
+                      <button
+                        key={c.code}
+                        type="button"
+                        onClick={() => {
+                          setEditCurrency(c.code);
+                          setCurrencySearch("");
+                          setCurrencyOpen(false);
+                          // Save currency immediately with current price
+                          const currentPrice = priceRef.current?.value.trim();
+                          const amount = currentPrice
+                            ? parseFloat(currentPrice)
+                            : merged.price_amount;
+                          if (amount != null) {
+                            saveField({
+                              price_currency: c.code,
+                              price_amount: amount,
+                            });
+                          }
+                        }}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/60",
+                          c.code === editCurrency && "bg-muted/40 font-medium"
+                        )}
+                      >
+                        <span className="w-8 shrink-0 font-medium">
+                          {c.code}
+                        </span>
+                        <span className="min-w-0 truncate text-muted-foreground">
+                          {c.name}
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 </PopoverContent>
               </Popover>
@@ -1360,7 +1496,7 @@ export function BookingDetailsSection({
             />
             {hasUrl && (
               <a
-                href={merged.booking_url!}
+                href={safeBookingUrl!}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="touch-target shrink-0 rounded p-1.5 text-muted-foreground/60 transition-colors duration-150 hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
