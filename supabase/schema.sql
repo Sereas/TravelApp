@@ -5,7 +5,8 @@ ALTER SCHEMA public OWNER TO pg_database_owner;
 COMMENT ON SCHEMA public IS 'standard public schema';
 
 CREATE FUNCTION public.accept_invitation(p_token_hash text, p_user_id uuid, p_user_email text) RETURNS TABLE(trip_id uuid, role text)
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 DECLARE
     v_inv record;
@@ -55,7 +56,8 @@ CREATE TABLE public.option_locations (
 ALTER TABLE public.option_locations OWNER TO postgres;
 
 CREATE FUNCTION public.batch_insert_option_locations(p_option_id uuid, p_location_ids uuid[], p_sort_orders integer[], p_time_periods text[]) RETURNS SETOF public.option_locations
-    LANGUAGE sql SECURITY DEFINER
+    LANGUAGE sql
+    SET search_path TO 'public'
     AS $$
     INSERT INTO option_locations (option_id, location_id, sort_order, time_period)
     SELECT p_option_id, unnest(p_location_ids), unnest(p_sort_orders), unnest(p_time_periods)
@@ -107,35 +109,23 @@ COMMENT ON COLUMN public.segment_cache.next_retry_at IS 'Earliest time to retry 
 COMMENT ON COLUMN public.segment_cache.cache_expires_at IS 'For success rows: TRANSIT TTL; NULL = indefinite (WALK/DRIVE)';
 
 CREATE FUNCTION public.batch_upsert_segment_cache(p_rows jsonb) RETURNS SETOF public.segment_cache
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
     AS $$
 BEGIN
   RETURN QUERY
+  WITH dedup AS (
+    SELECT DISTINCT ON (e.elem->>'cache_key') e.elem AS r
+    FROM jsonb_array_elements(p_rows) WITH ORDINALITY AS e(elem, ord)
+    ORDER BY e.elem->>'cache_key', e.ord DESC
+  )
   INSERT INTO segment_cache (
-    cache_key,
-    transport_mode,
-    origin_place_id,
-    destination_place_id,
-    origin_lat,
-    origin_lng,
-    destination_lat,
-    destination_lng,
-    distance_meters,
-    duration_seconds,
-    encoded_polyline,
-    provider,
-    raw_provider_response,
-    status,
-    error_message,
-    error_type,
-    error_code,
-    provider_http_status,
-    input_fingerprint,
-    last_attempt_at,
-    next_retry_at,
-    cache_expires_at,
-    retry_count,
-    calculated_at
+    cache_key, transport_mode, origin_place_id, destination_place_id,
+    origin_lat, origin_lng, destination_lat, destination_lng,
+    distance_meters, duration_seconds, encoded_polyline, provider,
+    raw_provider_response, status, error_message, error_type, error_code,
+    provider_http_status, input_fingerprint, last_attempt_at, next_retry_at,
+    cache_expires_at, retry_count, calculated_at
   )
   SELECT
     (r->>'cache_key')::text,
@@ -162,7 +152,7 @@ BEGIN
     (r->>'cache_expires_at')::timestamptz,
     COALESCE((r->>'retry_count')::integer, 0),
     COALESCE((r->>'calculated_at')::timestamptz, now())
-  FROM jsonb_array_elements(p_rows) AS r
+  FROM dedup
   ON CONFLICT (cache_key) DO UPDATE SET
     transport_mode        = EXCLUDED.transport_mode,
     origin_place_id       = EXCLUDED.origin_place_id,
@@ -194,7 +184,8 @@ $$;
 ALTER FUNCTION public.batch_upsert_segment_cache(p_rows jsonb) OWNER TO postgres;
 
 CREATE FUNCTION public.bump_google_usage(p_user_id uuid, p_endpoint text, p_daily_cap integer) RETURNS boolean
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
     AS $$
 DECLARE
     new_count integer;
@@ -202,6 +193,7 @@ BEGIN
     INSERT INTO google_api_usage (user_id, date, endpoint, count)
     VALUES (p_user_id, CURRENT_DATE, p_endpoint, 1)
     ON CONFLICT (user_id, date, endpoint) DO UPDATE
+        SET count = google_api_usage.count + 1
     RETURNING count INTO new_count;
     RETURN new_count <= p_daily_cap;
 END;
@@ -211,8 +203,346 @@ ALTER FUNCTION public.bump_google_usage(p_user_id uuid, p_endpoint text, p_daily
 
 COMMENT ON FUNCTION public.bump_google_usage(p_user_id uuid, p_endpoint text, p_daily_cap integer) IS 'Atomically increment per-user per-day per-endpoint counter and return whether the post-increment count is within the caller-supplied cap. Used by backend/app/core/google_guard.py::bump_google_quota.';
 
+CREATE FUNCTION public.bump_route_revision_after_stop_delete() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+BEGIN
+  UPDATE option_routes
+  SET revision = revision + 1
+  WHERE route_id IN (SELECT DISTINCT route_id FROM old_rows);
+  RETURN NULL;
+END;
+$$;
+
+ALTER FUNCTION public.bump_route_revision_after_stop_delete() OWNER TO postgres;
+
+CREATE FUNCTION public.bump_route_revision_after_stop_insert() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+BEGIN
+  UPDATE option_routes
+  SET revision = revision + 1
+  WHERE route_id IN (SELECT DISTINCT route_id FROM new_rows);
+  RETURN NULL;
+END;
+$$;
+
+ALTER FUNCTION public.bump_route_revision_after_stop_insert() OWNER TO postgres;
+
+CREATE FUNCTION public.bump_route_revision_after_stop_update() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+BEGIN
+  UPDATE option_routes
+  SET revision = revision + 1
+  WHERE route_id IN (
+    SELECT route_id FROM new_rows
+    UNION
+    SELECT route_id FROM old_rows
+  );
+  RETURN NULL;
+END;
+$$;
+
+ALTER FUNCTION public.bump_route_revision_after_stop_update() OWNER TO postgres;
+
+CREATE FUNCTION public.bump_route_revision_on_mode_change() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+BEGIN
+  IF NEW.transport_mode IS DISTINCT FROM OLD.transport_mode THEN
+    NEW.revision := OLD.revision + 1;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+ALTER FUNCTION public.bump_route_revision_on_mode_change() OWNER TO postgres;
+
+CREATE FUNCTION public.change_trip_dates(p_trip_id uuid, p_user_id uuid, p_expected_start date, p_expected_end date, p_new_start date, p_new_end date, p_mode text DEFAULT 'auto'::text, p_offset_days integer DEFAULT NULL::integer, p_delete_day_ids uuid[] DEFAULT '{}'::uuid[], p_keep_day_ids uuid[] DEFAULT '{}'::uuid[], p_generate_missing boolean DEFAULT false, p_check_expected boolean DEFAULT true, p_set_start boolean DEFAULT true, p_set_end boolean DEFAULT true, p_trip_name text DEFAULT NULL::text) RETURNS jsonb
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+    v_trip_start date;
+    v_trip_end   date;
+    v_name       text;
+    v_new_start  date;
+    v_new_end    date;
+    v_offset     integer;
+    v_orphans    uuid[] := '{}';
+    v_non_empty  uuid[] := '{}';
+    v_empty      uuid[] := '{}';
+    v_delete     uuid[];
+    v_keep       uuid[];
+    v_clear      uuid[];
+BEGIN
+    IF public.verify_member_access(p_trip_id, p_user_id, 'owner') IS NULL THEN
+        RAISE EXCEPTION 'ACCESS_DENIED';
+    END IF;
+
+    IF p_mode IS NULL OR p_mode NOT IN ('auto', 'shift', 'per_day') THEN
+        RAISE EXCEPTION 'INVALID_MODE';
+    END IF;
+    v_delete := COALESCE(p_delete_day_ids, '{}');
+    v_keep   := COALESCE(p_keep_day_ids, '{}');
+
+    SELECT t.start_date, t.end_date, t.trip_name
+      INTO v_trip_start, v_trip_end, v_name
+      FROM trips t
+     WHERE t.trip_id = p_trip_id
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'TRIP_NOT_FOUND';
+    END IF;
+
+    v_new_start := CASE WHEN p_set_start THEN p_new_start ELSE v_trip_start END;
+    v_new_end   := CASE WHEN p_set_end   THEN p_new_end   ELSE v_trip_end   END;
+
+    IF v_new_start IS NOT NULL AND v_new_end IS NOT NULL AND v_new_start > v_new_end THEN
+        RAISE EXCEPTION 'INVALID_RANGE';
+    END IF;
+    IF p_generate_missing AND (v_new_start IS NULL OR v_new_end IS NULL) THEN
+        RAISE EXCEPTION 'INVALID_RANGE';
+    END IF;
+
+    IF v_trip_start IS NOT DISTINCT FROM v_new_start
+       AND v_trip_end IS NOT DISTINCT FROM v_new_end THEN
+        IF p_trip_name IS NOT NULL AND p_trip_name IS DISTINCT FROM v_name THEN
+            UPDATE trips
+               SET trip_name = p_trip_name, modified_at = now()
+             WHERE trip_id = p_trip_id;
+            v_name := p_trip_name;
+        END IF;
+        RETURN jsonb_build_object(
+            'status', 'unchanged',
+            'trip', jsonb_build_object(
+                'trip_id',    p_trip_id,
+                'trip_name',  v_name,
+                'start_date', v_trip_start,
+                'end_date',   v_trip_end
+            )
+        );
+    END IF;
+
+    IF p_check_expected
+       AND (v_trip_start IS DISTINCT FROM p_expected_start
+            OR v_trip_end IS DISTINCT FROM p_expected_end) THEN
+        RAISE EXCEPTION 'TRIP_DATES_CONFLICT';
+    END IF;
+
+    PERFORM 1
+       FROM trip_days td
+      WHERE td.trip_id = p_trip_id
+      ORDER BY td.day_id
+        FOR UPDATE;
+
+    IF p_mode = 'shift' THEN
+        v_offset := COALESCE(p_offset_days, v_new_start - p_expected_start);
+        IF v_offset IS NULL OR ABS(v_offset) > 36500 THEN
+            RAISE EXCEPTION 'INVALID_RANGE';
+        END IF;
+        IF v_offset <> 0 THEN
+            UPDATE trip_days
+               SET date = date + v_offset
+             WHERE trip_id = p_trip_id
+               AND date IS NOT NULL;
+        END IF;
+    END IF;
+
+    IF v_new_start IS NOT NULL AND v_new_end IS NOT NULL THEN
+        SELECT COALESCE(array_agg(td.day_id ORDER BY td.day_id), '{}'::uuid[])
+          INTO v_orphans
+          FROM trip_days td
+         WHERE td.trip_id = p_trip_id
+           AND td.date IS NOT NULL
+           AND (td.date < v_new_start OR td.date > v_new_end);
+
+        IF cardinality(v_orphans) > 0 THEN
+            PERFORM 1
+               FROM day_options o
+              WHERE o.day_id = ANY (v_orphans)
+              ORDER BY o.option_id
+                FOR UPDATE;
+
+            SELECT COALESCE(array_agg(u.day_id ORDER BY u.day_id), '{}'::uuid[])
+              INTO v_non_empty
+              FROM unnest(v_orphans) AS u(day_id)
+             WHERE EXISTS (
+                       SELECT 1
+                         FROM day_options o
+                         JOIN option_locations ol ON ol.option_id = o.option_id
+                        WHERE o.day_id = u.day_id
+                   );
+
+            SELECT COALESCE(array_agg(u.day_id ORDER BY u.day_id), '{}'::uuid[])
+              INTO v_empty
+              FROM unnest(v_orphans) AS u(day_id)
+             WHERE NOT (u.day_id = ANY (v_non_empty));
+        END IF;
+    END IF;
+
+    IF p_mode = 'auto' THEN
+        IF cardinality(v_non_empty) > 0 THEN
+            RAISE EXCEPTION 'RECONCILE_REQUIRED'
+                USING DETAIL = array_to_string(v_non_empty, ',');
+        END IF;
+        v_delete := '{}';
+        v_clear  := '{}';
+    ELSIF p_mode = 'per_day' THEN
+        IF v_delete && v_keep
+           OR EXISTS (
+                  SELECT x.id FROM unnest(v_delete || v_keep) AS x(id)
+                  EXCEPT
+                  SELECT n.id FROM unnest(v_non_empty) AS n(id)
+              )
+           OR EXISTS (
+                  SELECT n.id FROM unnest(v_non_empty) AS n(id)
+                  EXCEPT
+                  SELECT x.id FROM unnest(v_delete || v_keep) AS x(id)
+              ) THEN
+            RAISE EXCEPTION 'RECONCILE_STALE';
+        END IF;
+        v_clear := v_keep;
+    ELSE
+        v_delete := '{}';
+        v_clear  := v_non_empty;
+    END IF;
+
+    IF cardinality(v_delete) + cardinality(v_empty) > 0 THEN
+        DELETE FROM trip_days
+         WHERE trip_id = p_trip_id
+           AND day_id = ANY (v_delete || v_empty);
+    END IF;
+
+    IF cardinality(v_clear) > 0 THEN
+        UPDATE trip_days
+           SET date = NULL
+         WHERE trip_id = p_trip_id
+           AND day_id = ANY (v_clear);
+    END IF;
+
+    UPDATE trips
+       SET start_date  = v_new_start,
+           end_date    = v_new_end,
+           trip_name   = COALESCE(p_trip_name, trip_name),
+           modified_at = now()
+     WHERE trip_id = p_trip_id
+    RETURNING trip_name INTO v_name;
+
+    IF p_generate_missing THEN
+        PERFORM public.generate_missing_trip_days(p_trip_id, v_new_start, v_new_end);
+    END IF;
+
+    PERFORM public.reorder_days_by_date(p_trip_id);
+
+    RETURN jsonb_build_object(
+        'status', 'applied',
+        'trip', jsonb_build_object(
+            'trip_id',    p_trip_id,
+            'trip_name',  v_name,
+            'start_date', v_new_start,
+            'end_date',   v_new_end
+        )
+    );
+END;
+$$;
+
+ALTER FUNCTION public.change_trip_dates(p_trip_id uuid, p_user_id uuid, p_expected_start date, p_expected_end date, p_new_start date, p_new_end date, p_mode text, p_offset_days integer, p_delete_day_ids uuid[], p_keep_day_ids uuid[], p_generate_missing boolean, p_check_expected boolean, p_set_start boolean, p_set_end boolean, p_trip_name text) OWNER TO postgres;
+
+CREATE FUNCTION public.clear_location_booking(p_user_id uuid, p_trip_id uuid, p_location_id uuid) RETURNS boolean
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+    v_deleted boolean;
+BEGIN
+    IF public.verify_member_access(p_trip_id, p_user_id, 'editor') IS NULL THEN
+        RAISE EXCEPTION 'ACCESS_DENIED';
+    END IF;
+
+    PERFORM 1
+    FROM locations
+    WHERE location_id = p_location_id
+      AND trip_id = p_trip_id
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'LOCATION_NOT_IN_TRIP';
+    END IF;
+
+    DELETE FROM location_bookings
+    WHERE location_id = p_location_id
+      AND trip_id = p_trip_id;
+    v_deleted := FOUND;
+
+    UPDATE locations
+    SET requires_booking = 'no'
+    WHERE location_id = p_location_id
+      AND trip_id = p_trip_id;
+
+    RETURN v_deleted;
+END;
+$$;
+
+ALTER FUNCTION public.clear_location_booking(p_user_id uuid, p_trip_id uuid, p_location_id uuid) OWNER TO postgres;
+
+CREATE FUNCTION public.create_day_with_main_option(p_trip_id uuid, p_user_id uuid, p_date date DEFAULT NULL::date) RETURNS jsonb
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+    v_next   integer;
+    v_day_id uuid;
+    v_locked uuid;
+BEGIN
+    IF public.verify_member_access(p_trip_id, p_user_id, 'editor') IS NULL THEN
+        RAISE EXCEPTION 'ACCESS_DENIED';
+    END IF;
+
+    SELECT t.trip_id INTO v_locked
+      FROM trips t
+     WHERE t.trip_id = p_trip_id
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'TRIP_NOT_FOUND';
+    END IF;
+
+    SELECT COALESCE(MAX(td.sort_order), -1) + 1
+      INTO v_next
+      FROM trip_days td
+     WHERE td.trip_id = p_trip_id;
+
+    INSERT INTO trip_days (trip_id, date, sort_order)
+    VALUES (p_trip_id, p_date, v_next)
+    RETURNING day_id INTO v_day_id;
+
+    INSERT INTO day_options (day_id, option_index)
+    VALUES (v_day_id, 1);
+
+    RETURN (
+        SELECT jsonb_build_object(
+                   'day_id',           td.day_id,
+                   'trip_id',          td.trip_id,
+                   'date',             td.date,
+                   'sort_order',       td.sort_order,
+                   'created_at',       td.created_at,
+                   'active_option_id', td.active_option_id
+               )
+          FROM trip_days td
+         WHERE td.day_id = v_day_id
+    );
+END;
+$$;
+
+ALTER FUNCTION public.create_day_with_main_option(p_trip_id uuid, p_user_id uuid, p_date date) OWNER TO postgres;
+
 CREATE FUNCTION public.create_route_with_stops(p_option_id uuid, p_transport_mode character varying, p_label character varying, p_option_location_ids uuid[]) RETURNS json
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 DECLARE
   v_route_id  uuid;
@@ -253,7 +583,8 @@ $$;
 ALTER FUNCTION public.create_route_with_stops(p_option_id uuid, p_transport_mode character varying, p_label character varying, p_option_location_ids uuid[]) OWNER TO postgres;
 
 CREATE FUNCTION public.create_trip_with_owner(p_trip_name character varying, p_start_date date DEFAULT NULL::date, p_end_date date DEFAULT NULL::date, p_user_id uuid DEFAULT NULL::uuid, p_user_email text DEFAULT NULL::text) RETURNS uuid
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 DECLARE
     v_trip_id uuid;
@@ -273,6 +604,7 @@ ALTER FUNCTION public.create_trip_with_owner(p_trip_name character varying, p_st
 
 CREATE FUNCTION public.delete_days_batch(p_trip_id uuid, p_day_ids uuid[]) RETURNS void
     LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 BEGIN
   DELETE FROM trip_days
@@ -286,6 +618,7 @@ ALTER FUNCTION public.delete_days_batch(p_trip_id uuid, p_day_ids uuid[]) OWNER 
 
 CREATE FUNCTION public.delete_empty_dateless_days(p_trip_id uuid) RETURNS void
     LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 BEGIN
   DELETE FROM trip_days
@@ -303,7 +636,8 @@ $$;
 ALTER FUNCTION public.delete_empty_dateless_days(p_trip_id uuid) OWNER TO postgres;
 
 CREATE FUNCTION public.delete_location_cascade(p_trip_id uuid, p_location_id uuid) RETURNS void
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
     AS $$
 DECLARE
     v_route_id    uuid;
@@ -322,6 +656,14 @@ BEGIN
     FROM route_stops rs
     JOIN option_locations ol ON ol.id = rs.option_location_id
     WHERE ol.location_id = p_location_id;
+
+    IF v_affected_routes IS NOT NULL THEN
+        PERFORM 1
+        FROM option_routes r
+        WHERE r.route_id = ANY (v_affected_routes)
+        ORDER BY r.route_id
+        FOR UPDATE;
+    END IF;
 
     DELETE FROM locations
     WHERE location_id = p_location_id AND trip_id = p_trip_id;
@@ -351,6 +693,7 @@ BEGIN
                   AND rs.stop_order = numbered.old_order;
 
                 UPDATE option_routes
+                SET duration_seconds = NULL, distance_meters = NULL
                 WHERE route_id = v_route_id;
             END IF;
         END LOOP;
@@ -360,8 +703,111 @@ $$;
 
 ALTER FUNCTION public.delete_location_cascade(p_trip_id uuid, p_location_id uuid) OWNER TO postgres;
 
+CREATE FUNCTION public.generate_missing_trip_days(p_trip_id uuid, p_start date, p_end date) RETURNS integer
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+    v_base  integer;
+    v_count integer;
+BEGIN
+    IF p_start IS NULL OR p_end IS NULL OR p_start > p_end OR (p_end - p_start) > 730 THEN
+        RAISE EXCEPTION 'INVALID_RANGE';
+    END IF;
+
+    SELECT COALESCE(MAX(td.sort_order), -1) + 1
+      INTO v_base
+      FROM trip_days td
+     WHERE td.trip_id = p_trip_id;
+
+    WITH missing AS (
+        SELECT p_start + g.i                       AS d,
+               ROW_NUMBER() OVER (ORDER BY g.i) - 1 AS rn
+          FROM generate_series(0, p_end - p_start) AS g(i)
+         WHERE NOT EXISTS (
+                   SELECT 1
+                     FROM trip_days td
+                    WHERE td.trip_id = p_trip_id
+                      AND td.date = p_start + g.i
+               )
+    ),
+    new_days AS (
+        INSERT INTO trip_days (trip_id, date, sort_order)
+        SELECT p_trip_id, m.d, v_base + m.rn
+          FROM missing m
+        RETURNING day_id
+    ),
+    new_options AS (
+        INSERT INTO day_options (day_id, option_index)
+        SELECT nd.day_id, 1
+          FROM new_days nd
+        RETURNING option_id
+    )
+    SELECT COUNT(*) INTO v_count FROM new_options;
+
+    RETURN v_count;
+END;
+$$;
+
+ALTER FUNCTION public.generate_missing_trip_days(p_trip_id uuid, p_start date, p_end date) OWNER TO postgres;
+
+CREATE FUNCTION public.generate_trip_days(p_trip_id uuid, p_user_id uuid) RETURNS jsonb
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+    v_start date;
+    v_end   date;
+BEGIN
+    IF public.verify_member_access(p_trip_id, p_user_id, 'editor') IS NULL THEN
+        RAISE EXCEPTION 'ACCESS_DENIED';
+    END IF;
+
+    SELECT t.start_date, t.end_date
+      INTO v_start, v_end
+      FROM trips t
+     WHERE t.trip_id = p_trip_id
+       FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'TRIP_NOT_FOUND';
+    END IF;
+    IF v_start IS NULL OR v_end IS NULL THEN
+        RAISE EXCEPTION 'DATES_REQUIRED';
+    END IF;
+    IF v_start > v_end THEN
+        RAISE EXCEPTION 'INVALID_RANGE';
+    END IF;
+
+    PERFORM public.delete_empty_dateless_days(p_trip_id);
+    PERFORM public.generate_missing_trip_days(p_trip_id, v_start, v_end);
+    PERFORM public.reorder_days_by_date(p_trip_id);
+
+    RETURN (
+        SELECT COALESCE(
+                   jsonb_agg(
+                       jsonb_build_object(
+                           'day_id',           td.day_id,
+                           'trip_id',          td.trip_id,
+                           'date',             td.date,
+                           'sort_order',       td.sort_order,
+                           'created_at',       td.created_at,
+                           'active_option_id', td.active_option_id
+                       )
+                       ORDER BY td.sort_order, td.day_id
+                   ),
+                   '[]'::jsonb
+               )
+          FROM trip_days td
+         WHERE td.trip_id = p_trip_id
+    );
+END;
+$$;
+
+ALTER FUNCTION public.generate_trip_days(p_trip_id uuid, p_user_id uuid) OWNER TO postgres;
+
 CREATE FUNCTION public.get_invite_preview(p_token_hash text) RETURNS TABLE(trip_name character varying, expires_at timestamp with time zone, inv_status text)
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE sql STABLE
+    SET search_path TO 'public'
     AS $$
     SELECT
         CASE
@@ -384,7 +830,8 @@ $$;
 ALTER FUNCTION public.get_invite_preview(p_token_hash text) OWNER TO postgres;
 
 CREATE FUNCTION public.get_itinerary_routes(p_option_ids uuid[]) RETURNS TABLE(route_id uuid, option_id uuid, label text, transport_mode text, duration_seconds integer, distance_meters integer, sort_order integer, stop_option_location_ids json, segments json)
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE sql STABLE
+    SET search_path TO 'public'
     AS $$
     SELECT
         r.route_id,
@@ -422,18 +869,9 @@ $$;
 
 ALTER FUNCTION public.get_itinerary_routes(p_option_ids uuid[]) OWNER TO postgres;
 
-CREATE FUNCTION public.get_itinerary_tree(p_trip_id uuid) RETURNS TABLE(day_id uuid, day_date date, day_sort_order integer, day_created_at timestamp with time zone, day_active_option_id uuid, option_id uuid, option_index integer, option_starting_city character varying, option_ending_city character varying, option_created_by character varying, option_created_at timestamp with time zone, ol_id uuid, location_id uuid, ol_sort_order integer, time_period text, loc_name text, loc_city text, loc_address text, loc_google_link text, loc_category text, loc_note text, loc_working_hours text, loc_requires_booking text, loc_useful_link text, loc_latitude double precision, loc_longitude double precision)
+CREATE FUNCTION public.get_itinerary_tree(p_trip_id uuid, p_user_id uuid) RETURNS TABLE(day_id uuid, day_date date, day_sort_order integer, day_created_at timestamp with time zone, day_active_option_id uuid, option_id uuid, option_index integer, option_starting_city character varying, option_ending_city character varying, option_created_by character varying, option_created_at timestamp with time zone, ol_id uuid, location_id uuid, ol_sort_order integer, time_period text, loc_name text, loc_city text, loc_address text, loc_google_link text, loc_category text, loc_note text, loc_working_hours text, loc_requires_booking text, loc_photo_url text, loc_user_image_url text, loc_user_image_crop jsonb, loc_attribution_name text, loc_attribution_uri text, loc_useful_link text, loc_latitude double precision, loc_longitude double precision, booking_id uuid, booking_status character varying, booking_time time without time zone, booking_party_size integer, booking_confirmation_code character varying, booking_booked_by_name text, booking_date_start date, booking_date_end date, booking_price_amount numeric, booking_price_currency character varying)
     LANGUAGE sql STABLE
-    AS $$
-    SELECT d.day_id, d.date AS day_date, d.sort_order AS day_sort_order, d.created_at AS day_created_at, d.active_option_id AS day_active_option_id, o.option_id, o.option_index, o.starting_city AS option_starting_city, o.ending_city AS option_ending_city, o.created_by AS option_created_by, o.created_at AS option_created_at, ol.id AS ol_id, ol.location_id, ol.sort_order AS ol_sort_order, ol.time_period, l.name AS loc_name, l.city AS loc_city, l.address AS loc_address, l.google_link AS loc_google_link, l.category AS loc_category, l.note AS loc_note, l.working_hours AS loc_working_hours, l.requires_booking AS loc_requires_booking, l.useful_link AS loc_useful_link, l.latitude AS loc_latitude, l.longitude AS loc_longitude
-    FROM trip_days d LEFT JOIN day_options o ON o.day_id = d.day_id LEFT JOIN option_locations ol ON ol.option_id = o.option_id LEFT JOIN locations l ON l.trip_id = d.trip_id AND l.location_id = ol.location_id
-    WHERE d.trip_id = p_trip_id ORDER BY d.sort_order, o.option_index NULLS LAST, ol.sort_order NULLS LAST;
-$$;
-
-ALTER FUNCTION public.get_itinerary_tree(p_trip_id uuid) OWNER TO postgres;
-
-CREATE FUNCTION public.get_itinerary_tree(p_trip_id uuid, p_user_id uuid DEFAULT NULL::uuid) RETURNS TABLE(day_id uuid, day_date date, day_sort_order integer, day_created_at timestamp with time zone, day_active_option_id uuid, option_id uuid, option_index integer, option_starting_city character varying, option_ending_city character varying, option_created_by character varying, option_created_at timestamp with time zone, ol_id uuid, location_id uuid, ol_sort_order integer, time_period text, loc_name text, loc_city text, loc_address text, loc_google_link text, loc_category text, loc_note text, loc_working_hours text, loc_requires_booking text, loc_photo_url text, loc_user_image_url text, loc_user_image_crop jsonb, loc_attribution_name text, loc_attribution_uri text, loc_useful_link text, loc_latitude double precision, loc_longitude double precision)
-    LANGUAGE sql STABLE
+    SET search_path TO 'public', 'pg_temp'
     AS $$
     SELECT
         d.day_id,
@@ -466,15 +904,26 @@ CREATE FUNCTION public.get_itinerary_tree(p_trip_id uuid, p_user_id uuid DEFAULT
         pp.attribution_uri  AS loc_attribution_uri,
         l.useful_link      AS loc_useful_link,
         l.latitude         AS loc_latitude,
-        l.longitude        AS loc_longitude
+        l.longitude        AS loc_longitude,
+        lb.id              AS booking_id,
+        lb.status          AS booking_status,
+        lb.booking_time,
+        COALESCE(lb.party_size, jsonb_array_length(COALESCE(lb.party_members, '[]'::jsonb))) AS booking_party_size,
+        lb.confirmation_code AS booking_confirmation_code,
+        lb.booked_by_name  AS booking_booked_by_name,
+        lb.booking_date_start,
+        lb.booking_date_end,
+        lb.price_amount    AS booking_price_amount,
+        lb.price_currency  AS booking_price_currency
     FROM trip_days d
     LEFT JOIN day_options o        ON o.day_id = d.day_id
     LEFT JOIN option_locations ol  ON ol.option_id = o.option_id
     LEFT JOIN locations l          ON l.trip_id = d.trip_id
                                   AND l.location_id = ol.location_id
     LEFT JOIN place_photos pp      ON pp.google_place_id = l.google_place_id
+    LEFT JOIN location_bookings lb ON lb.location_id = l.location_id
     WHERE d.trip_id = p_trip_id
-      AND (p_user_id IS NULL OR EXISTS (
+      AND (p_user_id IS NOT NULL AND EXISTS (
           SELECT 1 FROM trip_members m
           WHERE m.trip_id = p_trip_id AND m.user_id = p_user_id
       ))
@@ -484,7 +933,8 @@ $$;
 ALTER FUNCTION public.get_itinerary_tree(p_trip_id uuid, p_user_id uuid) OWNER TO postgres;
 
 CREATE FUNCTION public.get_option_routes(p_option_id uuid) RETURNS json
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE sql STABLE
+    SET search_path TO 'public'
     AS $$
     SELECT COALESCE(
         json_agg(
@@ -515,22 +965,136 @@ ALTER FUNCTION public.get_option_routes(p_option_id uuid) OWNER TO postgres;
 
 CREATE FUNCTION public.get_shared_trip_data(p_share_token text) RETURNS json
     LANGUAGE plpgsql STABLE
+    SET search_path TO 'public', 'pg_temp'
     AS $$
-DECLARE v_trip_id UUID; v_trip JSON; v_locations JSON; v_itinerary_rows JSON;
+DECLARE
+  c_notes          CONSTANT boolean := true;
+  c_user_images    CONSTANT boolean := true;
+
+  v_trip_id uuid;
+  v_trip json;
+  v_locations jsonb;
+  v_itinerary_rows jsonb;
 BEGIN
-  SELECT ts.trip_id INTO v_trip_id FROM trip_shares ts WHERE ts.share_token = p_share_token AND ts.is_active = true AND (ts.expires_at IS NULL OR ts.expires_at > now());
-  IF v_trip_id IS NULL THEN RETURN NULL; END IF;
-  SELECT json_build_object('trip_name', t.trip_name, 'start_date', t.start_date, 'end_date', t.end_date) INTO v_trip FROM trips t WHERE t.trip_id = v_trip_id;
-  SELECT COALESCE(json_agg(row_to_json(loc_q)), '[]'::json) INTO v_locations FROM (SELECT l.location_id AS id, l.name, l.city, l.address, l.google_link, l.category, l.note, l.working_hours, l.requires_booking, l.latitude, l.longitude, l.google_place_id, l.useful_link, pp.photo_url AS image_url, l.user_image_url, l.user_image_crop, pp.attribution_name, pp.attribution_uri FROM locations l LEFT JOIN place_photos pp ON pp.google_place_id = l.google_place_id WHERE l.trip_id = v_trip_id ORDER BY l.created_at) loc_q;
-  SELECT COALESCE(json_agg(row_to_json(itin_q)), '[]'::json) INTO v_itinerary_rows FROM (SELECT d.day_id, d.date AS day_date, d.sort_order AS day_sort_order, d.created_at AS day_created_at, d.active_option_id AS day_active_option_id, o.option_id, o.option_index, o.starting_city AS option_starting_city, o.ending_city AS option_ending_city, o.created_at AS option_created_at, ol.id AS ol_id, ol.location_id, ol.sort_order AS ol_sort_order, ol.time_period, l.name AS loc_name, l.city AS loc_city, l.address AS loc_address, l.google_link AS loc_google_link, l.category AS loc_category, l.note AS loc_note, l.working_hours AS loc_working_hours, l.requires_booking AS loc_requires_booking, pp.photo_url AS loc_photo_url, l.user_image_url AS loc_user_image_url, l.user_image_crop AS loc_user_image_crop, pp.attribution_name AS loc_attribution_name, pp.attribution_uri AS loc_attribution_uri, l.useful_link AS loc_useful_link, l.latitude AS loc_latitude, l.longitude AS loc_longitude FROM trip_days d LEFT JOIN day_options o ON o.day_id = d.day_id LEFT JOIN option_locations ol ON ol.option_id = o.option_id LEFT JOIN locations l ON l.trip_id = d.trip_id AND l.location_id = ol.location_id LEFT JOIN place_photos pp ON pp.google_place_id = l.google_place_id WHERE d.trip_id = v_trip_id ORDER BY d.sort_order, o.option_index NULLS LAST, ol.sort_order NULLS LAST) itin_q;
+  SELECT ts.trip_id INTO v_trip_id
+  FROM trip_shares ts
+  WHERE ts.share_token = p_share_token
+    AND ts.is_active = true
+    AND (ts.expires_at IS NULL OR ts.expires_at > now());
+  IF v_trip_id IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT json_build_object('trip_name', t.trip_name, 'start_date', t.start_date, 'end_date', t.end_date)
+    INTO v_trip
+  FROM trips t
+  WHERE t.trip_id = v_trip_id;
+
+  SELECT COALESCE(jsonb_agg(
+           jsonb_build_object(
+             'id', l.location_id, 'name', l.name, 'city', l.city, 'address', l.address,
+             'google_link', l.google_link, 'category', l.category,
+             'working_hours', l.working_hours, 'useful_link', l.useful_link,
+             'latitude', l.latitude, 'longitude', l.longitude,
+             'image_url', pp.photo_url,
+             'attribution_name', pp.attribution_name, 'attribution_uri', pp.attribution_uri)
+           || CASE WHEN c_notes THEN jsonb_build_object('note', l.note) ELSE '{}'::jsonb END
+           || CASE WHEN c_user_images
+                   THEN jsonb_build_object('user_image_url', l.user_image_url,
+                                           'user_image_crop', l.user_image_crop)
+                   ELSE '{}'::jsonb END
+           ORDER BY l.created_at), '[]'::jsonb)
+    INTO v_locations
+  FROM locations l
+  LEFT JOIN place_photos pp ON pp.google_place_id = l.google_place_id
+  WHERE l.trip_id = v_trip_id;
+
+  SELECT COALESCE(jsonb_agg(
+           jsonb_build_object(
+             'day_id', d.day_id, 'day_date', d.date, 'day_sort_order', d.sort_order,
+             'day_created_at', d.created_at, 'day_active_option_id', d.active_option_id,
+             'option_id', o.option_id, 'option_index', o.option_index,
+             'option_starting_city', o.starting_city, 'option_ending_city', o.ending_city,
+             'option_created_at', o.created_at,
+             'ol_id', ol.id, 'location_id', l.location_id, 'ol_sort_order', ol.sort_order,
+             'time_period', ol.time_period,
+             'loc_name', l.name, 'loc_city', l.city, 'loc_address', l.address,
+             'loc_google_link', l.google_link, 'loc_category', l.category,
+             'loc_working_hours', l.working_hours, 'loc_useful_link', l.useful_link,
+             'loc_latitude', l.latitude, 'loc_longitude', l.longitude,
+             'loc_photo_url', pp.photo_url,
+             'loc_attribution_name', pp.attribution_name,
+             'loc_attribution_uri', pp.attribution_uri)
+           || CASE WHEN c_notes THEN jsonb_build_object('loc_note', l.note) ELSE '{}'::jsonb END
+           || CASE WHEN c_user_images
+                   THEN jsonb_build_object('loc_user_image_url', l.user_image_url,
+                                           'loc_user_image_crop', l.user_image_crop)
+                   ELSE '{}'::jsonb END
+           ORDER BY d.sort_order, o.option_index NULLS LAST, ol.sort_order NULLS LAST), '[]'::jsonb)
+    INTO v_itinerary_rows
+  FROM trip_days d
+  LEFT JOIN day_options o ON o.day_id = d.day_id
+  LEFT JOIN option_locations ol ON ol.option_id = o.option_id
+  LEFT JOIN locations l ON l.trip_id = d.trip_id AND l.location_id = ol.location_id
+  LEFT JOIN place_photos pp ON pp.google_place_id = l.google_place_id
+  WHERE d.trip_id = v_trip_id;
+
   RETURN json_build_object('trip', v_trip, 'locations', v_locations, 'itinerary_rows', v_itinerary_rows);
 END;
 $$;
 
 ALTER FUNCTION public.get_shared_trip_data(p_share_token text) OWNER TO postgres;
 
+CREATE FUNCTION public.guard_option_location_same_trip() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+    v_location_trip uuid;
+    v_option_trip   uuid;
+BEGIN
+    SELECT l.trip_id, d.trip_id
+      INTO v_location_trip, v_option_trip
+      FROM locations l
+      JOIN day_options o ON o.option_id = NEW.option_id
+      JOIN trip_days d   ON d.day_id = o.day_id
+     WHERE l.location_id = NEW.location_id;
+
+    IF FOUND AND v_location_trip IS DISTINCT FROM v_option_trip THEN
+        RAISE EXCEPTION 'CROSS_TRIP_REFERENCE' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+ALTER FUNCTION public.guard_option_location_same_trip() OWNER TO postgres;
+
+CREATE FUNCTION public.guard_route_stop_same_option() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+    v_stop_option  uuid;
+    v_route_option uuid;
+BEGIN
+    SELECT ol.option_id, r.option_id
+      INTO v_stop_option, v_route_option
+      FROM option_locations ol
+      JOIN option_routes r ON r.route_id = NEW.route_id
+     WHERE ol.id = NEW.option_location_id;
+
+    IF FOUND AND v_stop_option IS DISTINCT FROM v_route_option THEN
+        RAISE EXCEPTION 'CROSS_TRIP_REFERENCE' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+ALTER FUNCTION public.guard_route_stop_same_option() OWNER TO postgres;
+
 CREATE FUNCTION public.list_user_trips(p_user_id uuid) RETURNS TABLE(trip_id uuid, trip_name character varying, start_date date, end_date date, created_at timestamp with time zone, role text)
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE sql STABLE
+    SET search_path TO 'public'
     AS $$
     SELECT
         t.trip_id,
@@ -548,14 +1112,29 @@ $$;
 ALTER FUNCTION public.list_user_trips(p_user_id uuid) OWNER TO postgres;
 
 CREATE FUNCTION public.move_option_to_day(p_option_id uuid, p_source_day_id uuid, p_target_day_id uuid) RETURNS void
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
     AS $$
 BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM day_options o
+        JOIN trip_days s ON s.day_id = o.day_id
+        JOIN trip_days t ON t.trip_id = s.trip_id
+        WHERE o.option_id = p_option_id
+          AND o.day_id = p_source_day_id
+          AND t.day_id = p_target_day_id
+    ) THEN
+        RAISE EXCEPTION 'OPTION_NOT_IN_DAY';
+    END IF;
+
     UPDATE trip_days
+    SET active_option_id = NULL
     WHERE day_id = p_source_day_id
       AND active_option_id = p_option_id;
 
     UPDATE day_options
+    SET option_index = 0
     WHERE option_id = p_option_id;
 
     WITH ranked AS (
@@ -567,10 +1146,12 @@ BEGIN
           AND option_index > 0
     )
     UPDATE day_options d
+    SET option_index = -(r.new_index)
     FROM ranked r
     WHERE d.option_id = r.option_id;
 
     UPDATE day_options
+    SET option_index = -option_index
     WHERE day_id = p_source_day_id
       AND option_id != p_option_id
       AND option_index < 0;
@@ -584,24 +1165,39 @@ BEGIN
     END IF;
 
     UPDATE day_options
+    SET option_index = -option_index
     WHERE day_id = p_target_day_id;
 
     UPDATE day_options
+    SET option_index = (-option_index) + 1
     WHERE day_id = p_target_day_id AND option_index < 0;
 
     UPDATE day_options
+    SET day_id = p_target_day_id, option_index = 1
     WHERE option_id = p_option_id;
 END;
 $$;
 
 ALTER FUNCTION public.move_option_to_day(p_option_id uuid, p_source_day_id uuid, p_target_day_id uuid) OWNER TO postgres;
 
-CREATE FUNCTION public.persist_route_segments(p_route_id uuid, p_segment_rows jsonb, p_total_duration integer, p_total_distance integer) RETURNS void
-    LANGUAGE plpgsql SECURITY DEFINER
+CREATE FUNCTION public.persist_route_segments(p_route_id uuid, p_segment_rows jsonb, p_total_duration integer, p_total_distance integer, p_expected_revision bigint) RETURNS boolean
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
     AS $$
+DECLARE
+  v_revision bigint;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM option_routes WHERE route_id = p_route_id) THEN
+  SELECT revision INTO v_revision
+  FROM option_routes
+  WHERE route_id = p_route_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'ROUTE_NOT_FOUND' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF v_revision IS DISTINCT FROM p_expected_revision THEN
+    RETURN false;
   END IF;
 
   DELETE FROM route_segments WHERE route_id = p_route_id;
@@ -620,15 +1216,19 @@ BEGIN
     duration_seconds = p_total_duration,
     distance_meters  = p_total_distance
   WHERE route_id = p_route_id;
+
+  RETURN true;
 END;
 $$;
 
-ALTER FUNCTION public.persist_route_segments(p_route_id uuid, p_segment_rows jsonb, p_total_duration integer, p_total_distance integer) OWNER TO postgres;
+ALTER FUNCTION public.persist_route_segments(p_route_id uuid, p_segment_rows jsonb, p_total_duration integer, p_total_distance integer, p_expected_revision bigint) OWNER TO postgres;
 
 CREATE FUNCTION public.reconcile_clear_dates(p_trip_id uuid, p_day_ids uuid[]) RETURNS void
     LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 BEGIN
+  -- Delete days from p_day_ids that have NO option_locations (empty)
   DELETE FROM trip_days
   WHERE trip_id = p_trip_id
     AND day_id = ANY(p_day_ids)
@@ -639,10 +1239,13 @@ BEGIN
       WHERE do2.day_id = trip_days.day_id
     );
 
+  -- Clear date on remaining days from p_day_ids (they have content)
   UPDATE trip_days
+  SET date = NULL
   WHERE trip_id = p_trip_id
     AND day_id = ANY(p_day_ids);
 
+  -- Reorder all days by date
   PERFORM reorder_days_by_date(p_trip_id);
 END;
 $$;
@@ -650,7 +1253,8 @@ $$;
 ALTER FUNCTION public.reconcile_clear_dates(p_trip_id uuid, p_day_ids uuid[]) OWNER TO postgres;
 
 CREATE FUNCTION public.remove_location_from_option(p_option_id uuid, p_ol_id uuid) RETURNS void
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
     AS $$
 DECLARE
     v_route_id    uuid;
@@ -668,6 +1272,14 @@ BEGIN
     INTO v_affected_routes
     FROM route_stops rs
     WHERE rs.option_location_id = p_ol_id;
+
+    IF v_affected_routes IS NOT NULL THEN
+        PERFORM 1
+        FROM option_routes r
+        WHERE r.route_id = ANY (v_affected_routes)
+        ORDER BY r.route_id
+        FOR UPDATE;
+    END IF;
 
     DELETE FROM option_locations WHERE id = p_ol_id;
 
@@ -693,6 +1305,7 @@ BEGIN
                   AND rs.stop_order = numbered.old_order;
 
                 UPDATE option_routes
+                SET duration_seconds = NULL, distance_meters = NULL
                 WHERE route_id = v_route_id;
             END IF;
         END LOOP;
@@ -702,10 +1315,80 @@ $$;
 
 ALTER FUNCTION public.remove_location_from_option(p_option_id uuid, p_ol_id uuid) OWNER TO postgres;
 
+CREATE FUNCTION public.remove_trip_member(p_trip_id uuid, p_user_id uuid, p_member_id uuid) RETURNS jsonb
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+    v_role    text;
+    v_target  record;
+    v_revoked integer := 0;
+BEGIN
+    v_role := public.verify_member_access(p_trip_id, p_user_id, 'editor');
+    IF v_role IS NULL THEN
+        RAISE EXCEPTION 'ACCESS_DENIED';
+    END IF;
+
+    SELECT m.id, m.user_id, m.role
+    INTO v_target
+    FROM trip_members m
+    WHERE m.id = p_member_id
+      AND m.trip_id = p_trip_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'MEMBER_NOT_FOUND';
+    END IF;
+
+    IF v_target.role = 'owner' THEN
+        RAISE EXCEPTION 'OWNER_CANNOT_BE_REMOVED';
+    END IF;
+    IF v_role <> 'owner' AND v_target.user_id <> p_user_id THEN
+        RAISE EXCEPTION 'FORBIDDEN';
+    END IF;
+
+    IF v_target.user_id <> p_user_id THEN
+        WITH locked AS (
+            SELECT i.id
+            FROM trip_invitations i
+            WHERE i.trip_id = p_trip_id
+              AND i.revoked_at IS NULL
+            ORDER BY i.id
+            FOR UPDATE
+        ),
+        revoked AS (
+            UPDATE trip_invitations i
+            SET revoked_at = now()
+            FROM locked
+            WHERE i.id = locked.id
+            RETURNING i.id
+        )
+        SELECT count(*)::integer INTO v_revoked FROM revoked;
+    END IF;
+
+    PERFORM 1
+    FROM trip_members m
+    WHERE m.id = p_member_id
+      AND m.trip_id = p_trip_id
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'MEMBER_NOT_FOUND';
+    END IF;
+
+    DELETE FROM trip_members
+    WHERE id = p_member_id
+      AND trip_id = p_trip_id;
+
+    RETURN jsonb_build_object('removed', true, 'invites_revoked', v_revoked);
+END;
+$$;
+
+ALTER FUNCTION public.remove_trip_member(p_trip_id uuid, p_user_id uuid, p_member_id uuid) OWNER TO postgres;
+
 CREATE FUNCTION public.reorder_day_options(p_day_id uuid, p_option_ids uuid[]) RETURNS void
-    LANGUAGE sql SECURITY DEFINER
+    LANGUAGE sql
+    SET search_path TO 'public'
     AS $$
     UPDATE day_options
+    SET option_index = t.pos
     FROM (
         SELECT unnest(p_option_ids) AS option_id,
                generate_subscripts(p_option_ids, 1) AS pos
@@ -718,9 +1401,11 @@ ALTER FUNCTION public.reorder_day_options(p_day_id uuid, p_option_ids uuid[]) OW
 
 CREATE FUNCTION public.reorder_days_by_date(p_trip_id uuid) RETURNS void
     LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 BEGIN
   UPDATE trip_days td
+  SET sort_order = ranked.new_order
   FROM (
     SELECT day_id,
            ROW_NUMBER() OVER (
@@ -736,23 +1421,56 @@ $$;
 
 ALTER FUNCTION public.reorder_days_by_date(p_trip_id uuid) OWNER TO postgres;
 
-CREATE FUNCTION public.reorder_option_locations(p_option_id uuid, p_ol_ids uuid[]) RETURNS void
-    LANGUAGE sql SECURITY DEFINER
+CREATE FUNCTION public.reorder_option_locations(p_option_id uuid, p_ol_ids uuid[], p_time_periods jsonb DEFAULT NULL::jsonb) RETURNS void
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
     AS $$
+BEGIN
+    IF p_time_periods IS NOT NULL THEN
+        IF jsonb_typeof(p_time_periods) <> 'object' THEN
+            RAISE EXCEPTION 'INVALID_TIME_PERIOD';
+        END IF;
+
+        IF EXISTS (
+            SELECT 1
+              FROM jsonb_each(p_time_periods) AS e(key, value)
+             WHERE jsonb_typeof(e.value) <> 'string'
+                OR (e.value #>> '{}') NOT IN ('morning', 'afternoon', 'evening', 'night')
+        ) THEN
+            RAISE EXCEPTION 'INVALID_TIME_PERIOD';
+        END IF;
+
+        IF EXISTS (
+            SELECT 1
+              FROM jsonb_object_keys(p_time_periods) AS k(key)
+             WHERE NOT EXISTS (
+                       SELECT 1
+                         FROM option_locations ol
+                        WHERE ol.id::text = k.key
+                          AND ol.option_id = p_option_id
+                   )
+        ) THEN
+            RAISE EXCEPTION 'OPTION_LOCATION_NOT_IN_OPTION';
+        END IF;
+    END IF;
+
     UPDATE option_locations ol
-    FROM (
-        SELECT unnest(p_ol_ids) AS ol_id,
-               generate_subscripts(p_ol_ids, 1) AS ord
-    ) t
-    WHERE ol.id = t.ol_id AND ol.option_id = p_option_id;
+       SET sort_order  = t.ord - 1,
+           time_period = COALESCE(p_time_periods ->> (t.ol_id::text), ol.time_period)
+      FROM unnest(p_ol_ids) WITH ORDINALITY AS t(ol_id, ord)
+     WHERE ol.id = t.ol_id
+       AND ol.option_id = p_option_id;
+END;
 $$;
 
-ALTER FUNCTION public.reorder_option_locations(p_option_id uuid, p_ol_ids uuid[]) OWNER TO postgres;
+ALTER FUNCTION public.reorder_option_locations(p_option_id uuid, p_ol_ids uuid[], p_time_periods jsonb) OWNER TO postgres;
 
 CREATE FUNCTION public.reorder_trip_days(p_trip_id uuid, p_day_ids uuid[]) RETURNS void
-    LANGUAGE sql SECURITY DEFINER
+    LANGUAGE sql
+    SET search_path TO 'public'
     AS $$
     UPDATE trip_days
+    SET sort_order = t.pos - 1
     FROM (
         SELECT unnest(p_day_ids) AS day_id,
                generate_subscripts(p_day_ids, 1) AS pos
@@ -763,8 +1481,69 @@ $$;
 
 ALTER FUNCTION public.reorder_trip_days(p_trip_id uuid, p_day_ids uuid[]) OWNER TO postgres;
 
+CREATE FUNCTION public.reserve_google_usage(p_user_id uuid, p_endpoint text, p_user_cap integer, p_global_cap integer, p_amount integer DEFAULT 1) RETURNS text
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+    v_day date := (now() AT TIME ZONE 'utc')::date;
+    v_global_id constant uuid := '00000000-0000-0000-0000-000000000000';
+    v_user_count integer;
+    v_global_count integer;
+BEGIN
+    IF p_amount IS NULL OR p_amount < 1 THEN
+        RAISE EXCEPTION 'p_amount must be >= 1' USING ERRCODE = '22023';
+    END IF;
+
+    IF p_user_cap IS NULL OR p_user_cap <= 0 THEN
+        RETURN 'user_cap';
+    END IF;
+    IF p_global_cap IS NULL OR p_global_cap <= 0 THEN
+        RETURN 'global_cap';
+    END IF;
+
+    INSERT INTO google_api_usage (user_id, date, endpoint, count)
+    VALUES (p_user_id, v_day, p_endpoint, 0)
+    ON CONFLICT (user_id, date, endpoint) DO NOTHING;
+
+    INSERT INTO google_api_usage (user_id, date, endpoint, count)
+    VALUES (v_global_id, v_day, p_endpoint, 0)
+    ON CONFLICT (user_id, date, endpoint) DO NOTHING;
+
+    SELECT count INTO v_user_count
+    FROM google_api_usage
+    WHERE user_id = p_user_id AND date = v_day AND endpoint = p_endpoint
+    FOR UPDATE;
+
+    SELECT count INTO v_global_count
+    FROM google_api_usage
+    WHERE user_id = v_global_id AND date = v_day AND endpoint = p_endpoint
+    FOR UPDATE;
+
+    IF v_user_count + p_amount > p_user_cap THEN
+        RETURN 'user_cap';
+    END IF;
+    IF v_global_count + p_amount > p_global_cap THEN
+        RETURN 'global_cap';
+    END IF;
+
+    UPDATE google_api_usage
+    SET count = count + p_amount
+    WHERE date = v_day
+      AND endpoint = p_endpoint
+      AND user_id IN (p_user_id, v_global_id);
+
+    RETURN 'ok';
+END;
+$$;
+
+ALTER FUNCTION public.reserve_google_usage(p_user_id uuid, p_endpoint text, p_user_cap integer, p_global_cap integer, p_amount integer) OWNER TO postgres;
+
+COMMENT ON FUNCTION public.reserve_google_usage(p_user_id uuid, p_endpoint text, p_user_cap integer, p_global_cap integer, p_amount integer) IS 'Reserve p_amount billable Google calls BEFORE spending: checks the per-user and the project-wide (sentinel user_id 0000...) daily caps under row locks and increments both only if both allow it. Returns ok | user_cap | global_cap. A NULL or <= 0 cap blocks. Used by backend/app/core/google_guard.py::reserve_google_quota.';
+
 CREATE FUNCTION public.set_updated_at() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 BEGIN
   NEW.updated_at = now();
@@ -776,9 +1555,11 @@ ALTER FUNCTION public.set_updated_at() OWNER TO postgres;
 
 CREATE FUNCTION public.shift_day_dates(p_trip_id uuid, p_offset_days integer) RETURNS void
     LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 BEGIN
   UPDATE trip_days
+  SET date = date + make_interval(days => p_offset_days)
   WHERE trip_id = p_trip_id AND date IS NOT NULL;
 
   PERFORM reorder_days_by_date(p_trip_id);
@@ -799,15 +1580,19 @@ CREATE TABLE public.trip_days (
 ALTER TABLE public.trip_days OWNER TO postgres;
 
 CREATE FUNCTION public.update_day_with_option_check(p_day_id uuid, p_trip_id uuid, p_date date, p_set_date boolean, p_sort_order integer, p_set_sort_order boolean, p_active_option_id uuid, p_set_active_option boolean) RETURNS SETOF public.trip_days
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 BEGIN
+  -- Verify day belongs to this trip (also acts as 404 guard).
   IF NOT EXISTS (
     SELECT 1 FROM trip_days WHERE day_id = p_day_id AND trip_id = p_trip_id
   ) THEN
     RAISE EXCEPTION 'DAY_NOT_FOUND' USING ERRCODE = 'P0002';
   END IF;
 
+  -- If caller wants to set active_option_id to a non-NULL value,
+  -- verify the option actually belongs to this day.
   IF p_set_active_option AND p_active_option_id IS NOT NULL THEN
     IF NOT EXISTS (
       SELECT 1 FROM day_options
@@ -844,15 +1629,18 @@ CREATE TABLE public.day_options (
 ALTER TABLE public.day_options OWNER TO postgres;
 
 CREATE FUNCTION public.update_option_with_conflict_check(p_option_id uuid, p_day_id uuid, p_option_index integer, p_set_option_index boolean, p_starting_city character varying, p_set_starting_city boolean, p_ending_city character varying, p_set_ending_city boolean, p_created_by character varying, p_set_created_by boolean) RETURNS SETOF public.day_options
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 BEGIN
+  -- Verify option belongs to this day (also acts as 404 guard).
   IF NOT EXISTS (
     SELECT 1 FROM day_options WHERE option_id = p_option_id AND day_id = p_day_id
   ) THEN
     RAISE EXCEPTION 'OPTION_NOT_FOUND' USING ERRCODE = 'P0002';
   END IF;
 
+  -- If caller wants to set option_index, check for collision with another option in the same day.
   IF p_set_option_index AND p_option_index IS NOT NULL THEN
     IF EXISTS (
       SELECT 1 FROM day_options
@@ -880,7 +1668,8 @@ $$;
 ALTER FUNCTION public.update_option_with_conflict_check(p_option_id uuid, p_day_id uuid, p_option_index integer, p_set_option_index boolean, p_starting_city character varying, p_set_starting_city boolean, p_ending_city character varying, p_set_ending_city boolean, p_created_by character varying, p_set_created_by boolean) OWNER TO postgres;
 
 CREATE FUNCTION public.update_route_with_stops(p_route_id uuid, p_option_id uuid, p_transport_mode text DEFAULT NULL::text, p_label text DEFAULT NULL::text, p_option_location_ids uuid[] DEFAULT NULL::uuid[]) RETURNS TABLE(route_id uuid, option_id uuid, label text, transport_mode text, duration_seconds integer, distance_meters integer, sort_order integer)
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
+    SET search_path TO 'public'
     AS $$
 BEGIN
     IF NOT EXISTS (
@@ -927,8 +1716,147 @@ $$;
 
 ALTER FUNCTION public.update_route_with_stops(p_route_id uuid, p_option_id uuid, p_transport_mode text, p_label text, p_option_location_ids uuid[]) OWNER TO postgres;
 
+CREATE FUNCTION public.upsert_location_booking(p_user_id uuid, p_location_id uuid, p_trip_id uuid, p_status character varying DEFAULT NULL::character varying, p_booking_time time without time zone DEFAULT NULL::time without time zone, p_party_size integer DEFAULT NULL::integer, p_party_members jsonb DEFAULT NULL::jsonb, p_booked_by_member_id uuid DEFAULT NULL::uuid, p_booked_by_name text DEFAULT NULL::text, p_confirmation_code character varying DEFAULT NULL::character varying, p_booking_url text DEFAULT NULL::text, p_notes text DEFAULT NULL::text, p_price_amount numeric DEFAULT NULL::numeric, p_price_currency character varying DEFAULT NULL::character varying, p_booking_date_start date DEFAULT NULL::date, p_booking_date_end date DEFAULT NULL::date, p_clear_fields text[] DEFAULT '{}'::text[]) RETURNS json
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+DECLARE
+    v_booking record;
+    v_new_req_booking text;
+BEGIN
+    -- 1. Caller must be an editor/owner of the trip (NULL role => not a member).
+    IF public.verify_member_access(p_trip_id, p_user_id, 'editor') IS NULL THEN
+        RAISE EXCEPTION 'ACCESS_DENIED';
+    END IF;
+
+    -- 2. Lock the location row (serialises concurrent upsert/clear) and check trip scope.
+    PERFORM 1
+    FROM locations
+    WHERE location_id = p_location_id
+      AND trip_id = p_trip_id
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'LOCATION_NOT_IN_TRIP';
+    END IF;
+
+    -- 3. The booker must be a member of THIS trip.
+    IF p_booked_by_member_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM trip_members m
+        WHERE m.id = p_booked_by_member_id
+          AND m.trip_id = p_trip_id
+    ) THEN
+        RAISE EXCEPTION 'INVALID_MEMBER';
+    END IF;
+
+    -- 4. Upsert (logic unchanged from 20260428120000_booking_dates.sql)
+    INSERT INTO location_bookings (
+        location_id, trip_id, status, booking_time, party_size,
+        party_members, booked_by_member_id, booked_by_name,
+        confirmation_code, booking_url, notes,
+        price_amount, price_currency,
+        booking_date_start, booking_date_end
+    )
+    VALUES (
+        p_location_id, p_trip_id,
+        COALESCE(p_status, 'pending'),
+        p_booking_time, p_party_size,
+        p_party_members, p_booked_by_member_id, p_booked_by_name,
+        p_confirmation_code, p_booking_url, p_notes,
+        p_price_amount, p_price_currency,
+        p_booking_date_start,
+        -- Guard: end date without start date violates chk_booking_date_range
+        CASE WHEN p_booking_date_start IS NOT NULL THEN p_booking_date_end ELSE NULL END
+    )
+    ON CONFLICT (location_id) DO UPDATE SET
+        status              = COALESCE(p_status, location_bookings.status),
+        booking_time        = CASE WHEN 'booking_time'        = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_booking_time        IS NOT NULL THEN p_booking_time
+                                   ELSE location_bookings.booking_time END,
+        party_size          = CASE WHEN 'party_size'          = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_party_size          IS NOT NULL THEN p_party_size
+                                   ELSE location_bookings.party_size END,
+        party_members       = CASE WHEN 'party_members'       = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_party_members       IS NOT NULL THEN p_party_members
+                                   ELSE location_bookings.party_members END,
+        booked_by_member_id = CASE WHEN 'booked_by_member_id' = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_booked_by_member_id IS NOT NULL THEN p_booked_by_member_id
+                                   ELSE location_bookings.booked_by_member_id END,
+        booked_by_name      = CASE WHEN 'booked_by_name'      = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_booked_by_name      IS NOT NULL THEN p_booked_by_name
+                                   ELSE location_bookings.booked_by_name END,
+        confirmation_code   = CASE WHEN 'confirmation_code'   = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_confirmation_code   IS NOT NULL THEN p_confirmation_code
+                                   ELSE location_bookings.confirmation_code END,
+        booking_url         = CASE WHEN 'booking_url'         = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_booking_url         IS NOT NULL THEN p_booking_url
+                                   ELSE location_bookings.booking_url END,
+        notes               = CASE WHEN 'notes'               = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_notes               IS NOT NULL THEN p_notes
+                                   ELSE location_bookings.notes END,
+        price_amount        = CASE WHEN 'price_amount'        = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_price_amount        IS NOT NULL THEN p_price_amount
+                                   ELSE location_bookings.price_amount END,
+        price_currency      = CASE WHEN 'price_currency'      = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_price_currency      IS NOT NULL THEN p_price_currency
+                                   ELSE location_bookings.price_currency END,
+        booking_date_start  = CASE WHEN 'booking_date_start'  = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_booking_date_start  IS NOT NULL THEN p_booking_date_start
+                                   ELSE location_bookings.booking_date_start END,
+        booking_date_end    = CASE WHEN 'booking_date_end'    = ANY(p_clear_fields) THEN NULL
+                                   WHEN p_booking_date_end    IS NOT NULL THEN p_booking_date_end
+                                   ELSE location_bookings.booking_date_end END,
+        updated_at          = now()
+    RETURNING
+        location_bookings.id, location_bookings.location_id, location_bookings.trip_id,
+        location_bookings.status, location_bookings.booking_time,
+        location_bookings.party_size, location_bookings.party_members,
+        location_bookings.booked_by_member_id, location_bookings.booked_by_name,
+        location_bookings.confirmation_code, location_bookings.booking_url,
+        location_bookings.notes, location_bookings.price_amount,
+        location_bookings.price_currency, location_bookings.booking_date_start,
+        location_bookings.booking_date_end, location_bookings.created_at,
+        location_bookings.updated_at
+    INTO v_booking;
+
+    -- 5. Sync location.requires_booking from the booking status
+    v_new_req_booking := CASE v_booking.status
+        WHEN 'confirmed' THEN 'yes_done'
+        ELSE 'yes'
+    END;
+
+    UPDATE locations
+    SET requires_booking = v_new_req_booking
+    WHERE location_id = p_location_id
+      AND trip_id = p_trip_id;
+
+    RETURN json_build_object(
+        'id',                  v_booking.id,
+        'location_id',         v_booking.location_id,
+        'trip_id',             v_booking.trip_id,
+        'status',              v_booking.status,
+        'booking_time',        v_booking.booking_time,
+        'party_size',          v_booking.party_size,
+        'party_members',       v_booking.party_members,
+        'booked_by_member_id', v_booking.booked_by_member_id,
+        'booked_by_name',      v_booking.booked_by_name,
+        'confirmation_code',   v_booking.confirmation_code,
+        'booking_url',         v_booking.booking_url,
+        'notes',               v_booking.notes,
+        'price_amount',        v_booking.price_amount,
+        'price_currency',      v_booking.price_currency,
+        'booking_date_start',  v_booking.booking_date_start,
+        'booking_date_end',    v_booking.booking_date_end,
+        'created_at',          v_booking.created_at,
+        'updated_at',          v_booking.updated_at
+    );
+END;
+$$;
+
+ALTER FUNCTION public.upsert_location_booking(p_user_id uuid, p_location_id uuid, p_trip_id uuid, p_status character varying, p_booking_time time without time zone, p_party_size integer, p_party_members jsonb, p_booked_by_member_id uuid, p_booked_by_name text, p_confirmation_code character varying, p_booking_url text, p_notes text, p_price_amount numeric, p_price_currency character varying, p_booking_date_start date, p_booking_date_end date, p_clear_fields text[]) OWNER TO postgres;
+
 CREATE FUNCTION public.verify_member_access(p_trip_id uuid, p_user_id uuid, p_min_role text DEFAULT 'editor'::text, p_day_id uuid DEFAULT NULL::uuid, p_option_id uuid DEFAULT NULL::uuid) RETURNS text
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE sql STABLE
+    SET search_path TO 'public'
     AS $$
     SELECT m.role
     FROM trip_members m
@@ -961,7 +1889,8 @@ $$;
 ALTER FUNCTION public.verify_member_access(p_trip_id uuid, p_user_id uuid, p_min_role text, p_day_id uuid, p_option_id uuid) OWNER TO postgres;
 
 CREATE FUNCTION public.verify_resource_chain(p_trip_id uuid, p_user_id uuid, p_day_id uuid DEFAULT NULL::uuid, p_option_id uuid DEFAULT NULL::uuid) RETURNS boolean
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE sql STABLE
+    SET search_path TO 'public'
     AS $$
     SELECT EXISTS (
         SELECT 1 FROM trips t
@@ -1000,6 +1929,36 @@ ALTER TABLE public.google_api_usage OWNER TO postgres;
 COMMENT ON TABLE public.google_api_usage IS 'Per-user per-day counter for Google-billing endpoints. Bumped atomically via bump_google_usage RPC; enforces daily cap via the RPC''s returned boolean. Accessed only through the SECURITY DEFINER RPC — no direct reads.';
 
 COMMENT ON COLUMN public.google_api_usage.count IS 'Monotonic counter for (user_id, date, endpoint). Never decremented — housekeeping should DELETE rows older than ~32 days in a future migration.';
+
+CREATE TABLE public.location_bookings (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    location_id uuid NOT NULL,
+    trip_id uuid NOT NULL,
+    status character varying(20) DEFAULT 'pending'::character varying NOT NULL,
+    booking_time time without time zone,
+    party_size integer,
+    party_members jsonb,
+    booked_by_member_id uuid,
+    booked_by_name text,
+    confirmation_code character varying(100),
+    booking_url text,
+    notes text,
+    price_amount numeric(10,2),
+    price_currency character varying(3),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    booking_date_start date,
+    booking_date_end date,
+    CONSTRAINT chk_booking_date_order CHECK (((booking_date_end IS NULL) OR (booking_date_end >= booking_date_start))),
+    CONSTRAINT chk_booking_date_range CHECK (((booking_date_end IS NULL) OR (booking_date_start IS NOT NULL))),
+    CONSTRAINT location_bookings_party_size_check CHECK (((party_size IS NULL) OR (party_size > 0))),
+    CONSTRAINT location_bookings_price_amount_check CHECK (((price_amount IS NULL) OR (price_amount >= (0)::numeric))),
+    CONSTRAINT location_bookings_status_check CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'confirmed'::character varying, 'cancelled'::character varying])::text[])))
+);
+
+ALTER TABLE public.location_bookings OWNER TO postgres;
+
+COMMENT ON TABLE public.location_bookings IS 'One booking per location. Locations are already trip-scoped (each has its own trip_id), so UNIQUE(location_id) is sufficient.';
 
 CREATE TABLE public.locations (
     location_id uuid DEFAULT gen_random_uuid() NOT NULL,
@@ -1059,6 +2018,7 @@ CREATE TABLE public.option_routes (
     distance_meters integer,
     sort_order integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    revision bigint DEFAULT 0 NOT NULL,
     CONSTRAINT option_routes_transport_mode_check CHECK (((transport_mode)::text = ANY ((ARRAY['walk'::character varying, 'drive'::character varying, 'transit'::character varying])::text[])))
 );
 
@@ -1193,6 +2153,12 @@ ALTER TABLE ONLY public.day_options
 ALTER TABLE ONLY public.google_api_usage
     ADD CONSTRAINT google_api_usage_pkey PRIMARY KEY (user_id, date, endpoint);
 
+ALTER TABLE ONLY public.location_bookings
+    ADD CONSTRAINT location_bookings_location_id_key UNIQUE (location_id);
+
+ALTER TABLE ONLY public.location_bookings
+    ADD CONSTRAINT location_bookings_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY public.locations
     ADD CONSTRAINT locations_pkey PRIMARY KEY (location_id);
 
@@ -1248,6 +2214,8 @@ CREATE INDEX idx_day_options_day_id ON public.day_options USING btree (day_id);
 
 CREATE INDEX idx_google_api_usage_date ON public.google_api_usage USING btree (date);
 
+CREATE INDEX idx_location_bookings_trip_id ON public.location_bookings USING btree (trip_id);
+
 CREATE INDEX idx_locations_google_place_id ON public.locations USING btree (google_place_id) WHERE (google_place_id IS NOT NULL);
 
 CREATE INDEX idx_locations_trip_id ON public.locations USING btree (trip_id);
@@ -1265,6 +2233,8 @@ CREATE INDEX idx_route_segments_route_id ON public.route_segments USING btree (r
 CREATE INDEX idx_route_stops_option_location_id ON public.route_stops USING btree (option_location_id);
 
 CREATE INDEX idx_route_stops_route_id ON public.route_stops USING btree (route_id);
+
+CREATE INDEX idx_trip_days_active_option_id ON public.trip_days USING btree (active_option_id) WHERE (active_option_id IS NOT NULL);
 
 CREATE INDEX idx_trip_days_trip_id ON public.trip_days USING btree (trip_id);
 
@@ -1296,8 +2266,31 @@ CREATE TRIGGER route_segments_updated_at BEFORE UPDATE ON public.route_segments 
 
 CREATE TRIGGER segment_cache_updated_at BEFORE UPDATE ON public.segment_cache FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
+CREATE TRIGGER trg_location_bookings_updated_at BEFORE UPDATE ON public.location_bookings FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+CREATE TRIGGER trg_option_locations_same_trip BEFORE INSERT OR UPDATE OF location_id, option_id ON public.option_locations FOR EACH ROW EXECUTE FUNCTION public.guard_option_location_same_trip();
+
+CREATE TRIGGER trg_option_routes_revision_mode BEFORE UPDATE OF transport_mode ON public.option_routes FOR EACH ROW EXECUTE FUNCTION public.bump_route_revision_on_mode_change();
+
+CREATE TRIGGER trg_route_stops_revision_del AFTER DELETE ON public.route_stops REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.bump_route_revision_after_stop_delete();
+
+CREATE TRIGGER trg_route_stops_revision_ins AFTER INSERT ON public.route_stops REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.bump_route_revision_after_stop_insert();
+
+CREATE TRIGGER trg_route_stops_revision_upd AFTER UPDATE ON public.route_stops REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.bump_route_revision_after_stop_update();
+
+CREATE TRIGGER trg_route_stops_same_option BEFORE INSERT OR UPDATE OF route_id, option_location_id ON public.route_stops FOR EACH ROW EXECUTE FUNCTION public.guard_route_stop_same_option();
+
 ALTER TABLE ONLY public.day_options
     ADD CONSTRAINT day_options_day_id_fkey FOREIGN KEY (day_id) REFERENCES public.trip_days(day_id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.location_bookings
+    ADD CONSTRAINT location_bookings_booked_by_member_id_fkey FOREIGN KEY (booked_by_member_id) REFERENCES public.trip_members(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY public.location_bookings
+    ADD CONSTRAINT location_bookings_location_id_fkey FOREIGN KEY (location_id) REFERENCES public.locations(location_id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY public.location_bookings
+    ADD CONSTRAINT location_bookings_trip_id_fkey FOREIGN KEY (trip_id) REFERENCES public.trips(trip_id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.locations
     ADD CONSTRAINT locations_trip_id_fkey FOREIGN KEY (trip_id) REFERENCES public.trips(trip_id) ON DELETE CASCADE;
@@ -1372,6 +2365,8 @@ CREATE POLICY day_options_update_own_trip ON public.day_options FOR UPDATE USING
   WHERE ((d.day_id = day_options.day_id) AND (t.user_id = ( SELECT auth.uid() AS uid))))));
 
 ALTER TABLE public.google_api_usage ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE public.location_bookings ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.locations ENABLE ROW LEVEL SECURITY;
 
@@ -1507,147 +2502,171 @@ GRANT USAGE ON SCHEMA public TO anon;
 GRANT USAGE ON SCHEMA public TO authenticated;
 GRANT USAGE ON SCHEMA public TO service_role;
 
+REVOKE ALL ON FUNCTION public.accept_invitation(p_token_hash text, p_user_id uuid, p_user_email text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.accept_invitation(p_token_hash text, p_user_id uuid, p_user_email text) TO service_role;
 
-GRANT ALL ON TABLE public.option_locations TO authenticated;
 GRANT ALL ON TABLE public.option_locations TO service_role;
 
-GRANT ALL ON FUNCTION public.batch_insert_option_locations(p_option_id uuid, p_location_ids uuid[], p_sort_orders integer[], p_time_periods text[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.batch_insert_option_locations(p_option_id uuid, p_location_ids uuid[], p_sort_orders integer[], p_time_periods text[]) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.batch_insert_option_locations(p_option_id uuid, p_location_ids uuid[], p_sort_orders integer[], p_time_periods text[]) TO service_role;
 
-GRANT ALL ON TABLE public.segment_cache TO authenticated;
 GRANT ALL ON TABLE public.segment_cache TO service_role;
 
 REVOKE ALL ON FUNCTION public.batch_upsert_segment_cache(p_rows jsonb) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.batch_upsert_segment_cache(p_rows jsonb) TO authenticated;
 GRANT ALL ON FUNCTION public.batch_upsert_segment_cache(p_rows jsonb) TO service_role;
 
 REVOKE ALL ON FUNCTION public.bump_google_usage(p_user_id uuid, p_endpoint text, p_daily_cap integer) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.bump_google_usage(p_user_id uuid, p_endpoint text, p_daily_cap integer) TO authenticated;
 GRANT ALL ON FUNCTION public.bump_google_usage(p_user_id uuid, p_endpoint text, p_daily_cap integer) TO service_role;
 
-GRANT ALL ON FUNCTION public.create_route_with_stops(p_option_id uuid, p_transport_mode character varying, p_label character varying, p_option_location_ids uuid[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.bump_route_revision_after_stop_delete() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.bump_route_revision_after_stop_delete() TO service_role;
+
+REVOKE ALL ON FUNCTION public.bump_route_revision_after_stop_insert() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.bump_route_revision_after_stop_insert() TO service_role;
+
+REVOKE ALL ON FUNCTION public.bump_route_revision_after_stop_update() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.bump_route_revision_after_stop_update() TO service_role;
+
+REVOKE ALL ON FUNCTION public.bump_route_revision_on_mode_change() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.bump_route_revision_on_mode_change() TO service_role;
+
+REVOKE ALL ON FUNCTION public.change_trip_dates(p_trip_id uuid, p_user_id uuid, p_expected_start date, p_expected_end date, p_new_start date, p_new_end date, p_mode text, p_offset_days integer, p_delete_day_ids uuid[], p_keep_day_ids uuid[], p_generate_missing boolean, p_check_expected boolean, p_set_start boolean, p_set_end boolean, p_trip_name text) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.change_trip_dates(p_trip_id uuid, p_user_id uuid, p_expected_start date, p_expected_end date, p_new_start date, p_new_end date, p_mode text, p_offset_days integer, p_delete_day_ids uuid[], p_keep_day_ids uuid[], p_generate_missing boolean, p_check_expected boolean, p_set_start boolean, p_set_end boolean, p_trip_name text) TO service_role;
+
+REVOKE ALL ON FUNCTION public.clear_location_booking(p_user_id uuid, p_trip_id uuid, p_location_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.clear_location_booking(p_user_id uuid, p_trip_id uuid, p_location_id uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION public.create_day_with_main_option(p_trip_id uuid, p_user_id uuid, p_date date) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.create_day_with_main_option(p_trip_id uuid, p_user_id uuid, p_date date) TO service_role;
+
+REVOKE ALL ON FUNCTION public.create_route_with_stops(p_option_id uuid, p_transport_mode character varying, p_label character varying, p_option_location_ids uuid[]) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.create_route_with_stops(p_option_id uuid, p_transport_mode character varying, p_label character varying, p_option_location_ids uuid[]) TO service_role;
 
+REVOKE ALL ON FUNCTION public.create_trip_with_owner(p_trip_name character varying, p_start_date date, p_end_date date, p_user_id uuid, p_user_email text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.create_trip_with_owner(p_trip_name character varying, p_start_date date, p_end_date date, p_user_id uuid, p_user_email text) TO service_role;
 
-GRANT ALL ON FUNCTION public.delete_days_batch(p_trip_id uuid, p_day_ids uuid[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.delete_days_batch(p_trip_id uuid, p_day_ids uuid[]) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.delete_days_batch(p_trip_id uuid, p_day_ids uuid[]) TO service_role;
 
-GRANT ALL ON FUNCTION public.delete_empty_dateless_days(p_trip_id uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.delete_empty_dateless_days(p_trip_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.delete_empty_dateless_days(p_trip_id uuid) TO service_role;
 
-GRANT ALL ON FUNCTION public.delete_location_cascade(p_trip_id uuid, p_location_id uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.delete_location_cascade(p_trip_id uuid, p_location_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.delete_location_cascade(p_trip_id uuid, p_location_id uuid) TO service_role;
 
+REVOKE ALL ON FUNCTION public.generate_missing_trip_days(p_trip_id uuid, p_start date, p_end date) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.generate_missing_trip_days(p_trip_id uuid, p_start date, p_end date) TO service_role;
+
+REVOKE ALL ON FUNCTION public.generate_trip_days(p_trip_id uuid, p_user_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.generate_trip_days(p_trip_id uuid, p_user_id uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION public.get_invite_preview(p_token_hash text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.get_invite_preview(p_token_hash text) TO service_role;
 
-GRANT ALL ON FUNCTION public.get_itinerary_routes(p_option_ids uuid[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.get_itinerary_routes(p_option_ids uuid[]) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.get_itinerary_routes(p_option_ids uuid[]) TO service_role;
 
-GRANT ALL ON FUNCTION public.get_itinerary_tree(p_trip_id uuid) TO anon;
-GRANT ALL ON FUNCTION public.get_itinerary_tree(p_trip_id uuid) TO authenticated;
-GRANT ALL ON FUNCTION public.get_itinerary_tree(p_trip_id uuid) TO service_role;
-
+REVOKE ALL ON FUNCTION public.get_itinerary_tree(p_trip_id uuid, p_user_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.get_itinerary_tree(p_trip_id uuid, p_user_id uuid) TO service_role;
 
-GRANT ALL ON FUNCTION public.get_option_routes(p_option_id uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.get_option_routes(p_option_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.get_option_routes(p_option_id uuid) TO service_role;
 
 REVOKE ALL ON FUNCTION public.get_shared_trip_data(p_share_token text) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.get_shared_trip_data(p_share_token text) TO anon;
-GRANT ALL ON FUNCTION public.get_shared_trip_data(p_share_token text) TO authenticated;
 GRANT ALL ON FUNCTION public.get_shared_trip_data(p_share_token text) TO service_role;
 
+REVOKE ALL ON FUNCTION public.guard_option_location_same_trip() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.guard_option_location_same_trip() TO service_role;
+
+REVOKE ALL ON FUNCTION public.guard_route_stop_same_option() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.guard_route_stop_same_option() TO service_role;
+
+REVOKE ALL ON FUNCTION public.list_user_trips(p_user_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.list_user_trips(p_user_id uuid) TO service_role;
 
-GRANT ALL ON FUNCTION public.move_option_to_day(p_option_id uuid, p_source_day_id uuid, p_target_day_id uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.move_option_to_day(p_option_id uuid, p_source_day_id uuid, p_target_day_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.move_option_to_day(p_option_id uuid, p_source_day_id uuid, p_target_day_id uuid) TO service_role;
 
-REVOKE ALL ON FUNCTION public.persist_route_segments(p_route_id uuid, p_segment_rows jsonb, p_total_duration integer, p_total_distance integer) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.persist_route_segments(p_route_id uuid, p_segment_rows jsonb, p_total_duration integer, p_total_distance integer) TO authenticated;
-GRANT ALL ON FUNCTION public.persist_route_segments(p_route_id uuid, p_segment_rows jsonb, p_total_duration integer, p_total_distance integer) TO service_role;
+REVOKE ALL ON FUNCTION public.persist_route_segments(p_route_id uuid, p_segment_rows jsonb, p_total_duration integer, p_total_distance integer, p_expected_revision bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.persist_route_segments(p_route_id uuid, p_segment_rows jsonb, p_total_duration integer, p_total_distance integer, p_expected_revision bigint) TO service_role;
 
-GRANT ALL ON FUNCTION public.reconcile_clear_dates(p_trip_id uuid, p_day_ids uuid[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.reconcile_clear_dates(p_trip_id uuid, p_day_ids uuid[]) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.reconcile_clear_dates(p_trip_id uuid, p_day_ids uuid[]) TO service_role;
 
-GRANT ALL ON FUNCTION public.remove_location_from_option(p_option_id uuid, p_ol_id uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.remove_location_from_option(p_option_id uuid, p_ol_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.remove_location_from_option(p_option_id uuid, p_ol_id uuid) TO service_role;
 
-GRANT ALL ON FUNCTION public.reorder_day_options(p_day_id uuid, p_option_ids uuid[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.remove_trip_member(p_trip_id uuid, p_user_id uuid, p_member_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.remove_trip_member(p_trip_id uuid, p_user_id uuid, p_member_id uuid) TO service_role;
+
+REVOKE ALL ON FUNCTION public.reorder_day_options(p_day_id uuid, p_option_ids uuid[]) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.reorder_day_options(p_day_id uuid, p_option_ids uuid[]) TO service_role;
 
-GRANT ALL ON FUNCTION public.reorder_days_by_date(p_trip_id uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.reorder_days_by_date(p_trip_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.reorder_days_by_date(p_trip_id uuid) TO service_role;
 
-GRANT ALL ON FUNCTION public.reorder_option_locations(p_option_id uuid, p_ol_ids uuid[]) TO authenticated;
-GRANT ALL ON FUNCTION public.reorder_option_locations(p_option_id uuid, p_ol_ids uuid[]) TO service_role;
+REVOKE ALL ON FUNCTION public.reorder_option_locations(p_option_id uuid, p_ol_ids uuid[], p_time_periods jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.reorder_option_locations(p_option_id uuid, p_ol_ids uuid[], p_time_periods jsonb) TO service_role;
 
-GRANT ALL ON FUNCTION public.reorder_trip_days(p_trip_id uuid, p_day_ids uuid[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.reorder_trip_days(p_trip_id uuid, p_day_ids uuid[]) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.reorder_trip_days(p_trip_id uuid, p_day_ids uuid[]) TO service_role;
 
-GRANT ALL ON FUNCTION public.set_updated_at() TO authenticated;
+REVOKE ALL ON FUNCTION public.reserve_google_usage(p_user_id uuid, p_endpoint text, p_user_cap integer, p_global_cap integer, p_amount integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.reserve_google_usage(p_user_id uuid, p_endpoint text, p_user_cap integer, p_global_cap integer, p_amount integer) TO service_role;
+
+REVOKE ALL ON FUNCTION public.set_updated_at() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.set_updated_at() TO service_role;
 
-GRANT ALL ON FUNCTION public.shift_day_dates(p_trip_id uuid, p_offset_days integer) TO authenticated;
+REVOKE ALL ON FUNCTION public.shift_day_dates(p_trip_id uuid, p_offset_days integer) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.shift_day_dates(p_trip_id uuid, p_offset_days integer) TO service_role;
 
-GRANT ALL ON TABLE public.trip_days TO authenticated;
 GRANT ALL ON TABLE public.trip_days TO service_role;
 
 REVOKE ALL ON FUNCTION public.update_day_with_option_check(p_day_id uuid, p_trip_id uuid, p_date date, p_set_date boolean, p_sort_order integer, p_set_sort_order boolean, p_active_option_id uuid, p_set_active_option boolean) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.update_day_with_option_check(p_day_id uuid, p_trip_id uuid, p_date date, p_set_date boolean, p_sort_order integer, p_set_sort_order boolean, p_active_option_id uuid, p_set_active_option boolean) TO authenticated;
 GRANT ALL ON FUNCTION public.update_day_with_option_check(p_day_id uuid, p_trip_id uuid, p_date date, p_set_date boolean, p_sort_order integer, p_set_sort_order boolean, p_active_option_id uuid, p_set_active_option boolean) TO service_role;
 
-GRANT ALL ON TABLE public.day_options TO authenticated;
 GRANT ALL ON TABLE public.day_options TO service_role;
 
 REVOKE ALL ON FUNCTION public.update_option_with_conflict_check(p_option_id uuid, p_day_id uuid, p_option_index integer, p_set_option_index boolean, p_starting_city character varying, p_set_starting_city boolean, p_ending_city character varying, p_set_ending_city boolean, p_created_by character varying, p_set_created_by boolean) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.update_option_with_conflict_check(p_option_id uuid, p_day_id uuid, p_option_index integer, p_set_option_index boolean, p_starting_city character varying, p_set_starting_city boolean, p_ending_city character varying, p_set_ending_city boolean, p_created_by character varying, p_set_created_by boolean) TO authenticated;
 GRANT ALL ON FUNCTION public.update_option_with_conflict_check(p_option_id uuid, p_day_id uuid, p_option_index integer, p_set_option_index boolean, p_starting_city character varying, p_set_starting_city boolean, p_ending_city character varying, p_set_ending_city boolean, p_created_by character varying, p_set_created_by boolean) TO service_role;
 
-GRANT ALL ON FUNCTION public.update_route_with_stops(p_route_id uuid, p_option_id uuid, p_transport_mode text, p_label text, p_option_location_ids uuid[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.update_route_with_stops(p_route_id uuid, p_option_id uuid, p_transport_mode text, p_label text, p_option_location_ids uuid[]) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.update_route_with_stops(p_route_id uuid, p_option_id uuid, p_transport_mode text, p_label text, p_option_location_ids uuid[]) TO service_role;
 
+REVOKE ALL ON FUNCTION public.upsert_location_booking(p_user_id uuid, p_location_id uuid, p_trip_id uuid, p_status character varying, p_booking_time time without time zone, p_party_size integer, p_party_members jsonb, p_booked_by_member_id uuid, p_booked_by_name text, p_confirmation_code character varying, p_booking_url text, p_notes text, p_price_amount numeric, p_price_currency character varying, p_booking_date_start date, p_booking_date_end date, p_clear_fields text[]) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.upsert_location_booking(p_user_id uuid, p_location_id uuid, p_trip_id uuid, p_status character varying, p_booking_time time without time zone, p_party_size integer, p_party_members jsonb, p_booked_by_member_id uuid, p_booked_by_name text, p_confirmation_code character varying, p_booking_url text, p_notes text, p_price_amount numeric, p_price_currency character varying, p_booking_date_start date, p_booking_date_end date, p_clear_fields text[]) TO service_role;
+
+REVOKE ALL ON FUNCTION public.verify_member_access(p_trip_id uuid, p_user_id uuid, p_min_role text, p_day_id uuid, p_option_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.verify_member_access(p_trip_id uuid, p_user_id uuid, p_min_role text, p_day_id uuid, p_option_id uuid) TO service_role;
 
-GRANT ALL ON FUNCTION public.verify_resource_chain(p_trip_id uuid, p_user_id uuid, p_day_id uuid, p_option_id uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.verify_resource_chain(p_trip_id uuid, p_user_id uuid, p_day_id uuid, p_option_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.verify_resource_chain(p_trip_id uuid, p_user_id uuid, p_day_id uuid, p_option_id uuid) TO service_role;
 
 GRANT ALL ON TABLE public.google_api_usage TO service_role;
 
-GRANT ALL ON TABLE public.locations TO authenticated;
+GRANT ALL ON TABLE public.location_bookings TO service_role;
+
 GRANT ALL ON TABLE public.locations TO service_role;
 
-GRANT ALL ON TABLE public.option_routes TO authenticated;
 GRANT ALL ON TABLE public.option_routes TO service_role;
 
 GRANT ALL ON TABLE public.place_detail_cache TO service_role;
 
-GRANT ALL ON TABLE public.place_photos TO authenticated;
 GRANT ALL ON TABLE public.place_photos TO service_role;
 
-GRANT ALL ON TABLE public.route_segments TO authenticated;
 GRANT ALL ON TABLE public.route_segments TO service_role;
 
-GRANT ALL ON TABLE public.route_stops TO authenticated;
 GRANT ALL ON TABLE public.route_stops TO service_role;
 
-GRANT ALL ON TABLE public.trip_invitations TO authenticated;
 GRANT ALL ON TABLE public.trip_invitations TO service_role;
 
-GRANT ALL ON TABLE public.trip_members TO authenticated;
 GRANT ALL ON TABLE public.trip_members TO service_role;
 
-GRANT ALL ON TABLE public.trip_shares TO authenticated;
 GRANT ALL ON TABLE public.trip_shares TO service_role;
 
-GRANT ALL ON TABLE public.trips TO authenticated;
 GRANT ALL ON TABLE public.trips TO service_role;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON SEQUENCES TO postgres;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON SEQUENCES TO anon;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON SEQUENCES TO authenticated;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON SEQUENCES TO postgres;
@@ -1656,8 +2675,6 @@ ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON S
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO postgres;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO authenticated;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON FUNCTIONS TO service_role;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO postgres;
@@ -1666,8 +2683,6 @@ ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON F
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON FUNCTIONS TO service_role;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO postgres;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO authenticated;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO service_role;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON TABLES TO postgres;
