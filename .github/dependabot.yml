@@ -8,6 +8,12 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    # Major frontend upgrades (Tailwind, Vitest, MapLibre, …) need code
+    # changes; they are done deliberately, not as automatic PRs whose
+    # Vercel preview builds fail.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: pip
     directory: /
