@@ -18,7 +18,7 @@ the Google bill at $0 and stop it at $5 at worst:
 | `GetPlaceRequestPerDayPerProject` | 150 | Place Details Pro 5,000; app splits it as list import 120 + resolve 15 + preview 10, so the autocomplete-session lookups (possibly billed as Enterprise, 1,000 free) stay under 1,000/month |
 | `SearchTextRequestPerDayPerProject` | 200 | Text Search IDs only: unlimited |
 | `SearchNearbyRequestPerDayPerProject` | 50 | Nearby Search Pro 5,000 |
-| `GetPhotoMediaRequestPerDayPerProject` | 30 | Place Photos 1,000 |
+| `GetPhotoMediaRequestPerDayPerProject` | 60 | Place Photos 1,000 free, then $7/1,000: a fully maxed month is ~1,860 photos ≈ $6, so the $5 kill switch could fire late in such a month |
 | `routes` `ComputeRoutesRequestsPerDay` | 300 | Compute Routes Essentials 10,000 |
 
 ## Deploy
