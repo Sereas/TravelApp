@@ -10,6 +10,7 @@ level with table/rpc name, operation type, and duration.
 import time
 from functools import lru_cache
 
+import httpx
 import structlog
 from supabase.lib.client_options import SyncClientOptions
 
@@ -17,6 +18,62 @@ from backend.app.core.config import get_settings
 from supabase import Client, create_client
 
 logger: structlog.stdlib.BoundLogger = structlog.get_logger("db")
+
+
+# Connection-level failures where a pooled keep-alive socket was dropped by the
+# server. Timeouts are deliberately excluded: a slow DB must fail fast.
+_RETRYABLE_ERRORS = (
+    httpx.RemoteProtocolError,
+    httpx.ReadError,
+    httpx.WriteError,
+    httpx.ConnectError,
+)
+
+# RPCs that cannot change data (declared STABLE in supabase/schema.sql); a test
+# keeps this in sync with the schema snapshot. Every other RPC is a write.
+READ_ONLY_RPCS: frozenset[str] = frozenset(
+    {
+        "get_invite_preview",
+        "get_itinerary_routes",
+        "get_itinerary_tree",
+        "get_option_routes",
+        "get_shared_trip_data",
+        "list_user_trips",
+        "verify_member_access",
+        "verify_resource_chain",
+    }
+)
+
+
+def _instrument_execute(original_execute, name: str, operation: str, *, retry_safe: bool):
+    """Build an execute() with timing logs; retry_safe adds one retry on a dropped connection."""
+
+    def instrumented_execute():
+        start = time.perf_counter()
+        try:
+            result = original_execute()
+        except _RETRYABLE_ERRORS as exc:
+            if not retry_safe:
+                raise
+            # Exception class only: messages can contain URLs/keys.
+            logger.warning(
+                "db_retry", table=name, operation=operation, error_type=type(exc).__name__
+            )
+            start = time.perf_counter()
+            result = original_execute()
+        duration_ms = round((time.perf_counter() - start) * 1000, 1)
+        data = result.data
+        rows = len(data) if isinstance(data, list) else (1 if data else 0)
+        logger.debug(
+            "db_execute",
+            table=name,
+            operation=operation,
+            duration_ms=duration_ms,
+            rows=rows,
+        )
+        return result
+
+    return instrumented_execute
 
 
 class _InstrumentedRequestBuilder:
@@ -48,24 +105,12 @@ class _InstrumentedRequestBuilder:
 
     def _wrap(self, query_builder, operation: str):
         """Patch the execute method on the returned query builder."""
-        original_execute = query_builder.execute
-
-        def instrumented_execute():
-            start = time.perf_counter()
-            result = original_execute()
-            duration_ms = round((time.perf_counter() - start) * 1000, 1)
-            data = result.data
-            rows = len(data) if isinstance(data, list) else (1 if data else 0)
-            logger.debug(
-                "db_execute",
-                table=self._table_name,
-                operation=operation,
-                duration_ms=duration_ms,
-                rows=rows,
-            )
-            return result
-
-        query_builder.execute = instrumented_execute
+        query_builder.execute = _instrument_execute(
+            query_builder.execute,
+            self._table_name,
+            operation,
+            retry_safe=operation == "select",
+        )
         return query_builder
 
 
@@ -75,25 +120,9 @@ class _InstrumentedRpcBuilder:
     def __init__(self, builder, rpc_name: str):
         self._builder = builder
         self._rpc_name = rpc_name
-        # Patch execute on the builder directly
-        original_execute = builder.execute
-
-        def instrumented_execute():
-            start = time.perf_counter()
-            result = original_execute()
-            duration_ms = round((time.perf_counter() - start) * 1000, 1)
-            data = result.data
-            rows = len(data) if isinstance(data, list) else (1 if data else 0)
-            logger.debug(
-                "db_execute",
-                table=rpc_name,
-                operation="rpc",
-                duration_ms=duration_ms,
-                rows=rows,
-            )
-            return result
-
-        self._instrumented_execute = instrumented_execute
+        self._instrumented_execute = _instrument_execute(
+            builder.execute, rpc_name, "rpc", retry_safe=rpc_name in READ_ONLY_RPCS
+        )
 
     def execute(self):
         return self._instrumented_execute()
