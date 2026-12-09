@@ -4,6 +4,12 @@ WORKDIR /app
 
 RUN addgroup --system app && adduser --system --ingroup app app
 
+# Playwright's bundled Node driver needs libatomic.so.1, which python:3.12-slim lacks.
+# It must be present before `playwright install` runs (--with-deps can't help: the driver itself fails to start).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements-prod.txt .
 RUN pip install --no-cache-dir -r requirements-prod.txt \
     && playwright install --with-deps chromium
