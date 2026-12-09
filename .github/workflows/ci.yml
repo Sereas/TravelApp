@@ -91,6 +91,45 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  # Builds the exact image Render deploys and smoke-tests it. Render waits for
+  # this workflow's checks to pass (autoDeployTrigger=checksPass), so a broken
+  # Dockerfile or system dependency stops here instead of failing in production.
+  docker-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: travelapp:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max,ignore-error=true
+      - name: Chromium launches inside the image (Google list import)
+        run: >-
+          docker run --rm travelapp:ci python -c
+          "from playwright.sync_api import sync_playwright;
+          p = sync_playwright().start(); b = p.chromium.launch(); b.close(); p.stop();
+          print('chromium ok')"
+      - name: App boots with production settings
+        # Placeholder values only: startup makes no network calls.
+        run: |
+          docker run -d --name api -p 8000:8000 \
+            -e APP_ENV=production \
+            -e SUPABASE_URL=https://placeholder.supabase.co \
+            -e SUPABASE_SERVICE_ROLE_KEY=ci.placeholder.key \
+            travelapp:ci
+          for i in $(seq 1 30); do curl -fsS localhost:8000/health && break; sleep 1; done
+          curl -fsS localhost:8000/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/docs)" = 404
+      - name: Container logs
+        if: failure()
+        run: docker logs api || true
+
   # Known-vulnerability gate for what actually ships (runtime dependencies).
   dependency-audit:
     runs-on: ubuntu-latest

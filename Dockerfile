@@ -1,4 +1,6 @@
-FROM python:3.12-slim AS base
+# Debian release pinned (trixie): a floating "slim" tag can move to a new Debian release,
+# whose package names differ, and break `playwright install --with-deps` on an unrelated commit.
+FROM python:3.12-slim-trixie AS base
 
 WORKDIR /app
 
@@ -12,7 +14,8 @@ RUN apt-get update \
 
 COPY requirements-prod.txt .
 RUN pip install --no-cache-dir -r requirements-prod.txt \
-    && playwright install --with-deps chromium
+    && playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
 
 # Playwright installs browsers to /root/.cache/ms-playwright as root.
 # Make them accessible to the non-root app user at runtime.
