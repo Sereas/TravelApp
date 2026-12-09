@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Pre-push hook — full validation before code reaches remote.
-# Runs unit tests, type checks, lint, schema validation, and smoke E2E.
+# Pre-push hook — fast checks that only this machine can do, or that are cheap.
+# Private-file guard, ruff, typecheck, and the live-schema checks (they need the
+# DB password, which CI does not have). Unit tests, ESLint and the production
+# build run in GitHub Actions; the critical user journey runs against
+# production after every deploy (.github/workflows/production-check.yml).
+# Opt in to the local smoke E2E with RUN_E2E=1 when changing a user flow.
 # Blocks the push if any check fails.
 set -euo pipefail
 
@@ -42,32 +46,16 @@ else
   echo "  ruff not found — skipping Python lint"
 fi
 
-# ── 2. Backend tests (pytest) ─────────────────────────────────────────────────
-header "Backend tests (pytest)"
-if [ -f ".venv/bin/python" ]; then
-  .venv/bin/python -m pytest -q || fail "pytest failed"
-  pass "pytest"
-elif command -v python3 &>/dev/null; then
-  python3 -m pytest -q || fail "pytest failed"
-  pass "pytest"
-else
-  echo "  python not found — skipping backend tests"
-fi
-
-# ── 3. Frontend checks ────────────────────────────────────────────────────────
+# ── 2. Frontend typecheck ────────────────────────────────────────────────────────
 if [ -d "frontend" ] && [ -f "frontend/package.json" ]; then
-  header "Frontend (typecheck + lint + tests)"
+  header "Frontend typecheck"
   cd frontend
   npm run typecheck || fail "frontend typecheck failed"
   pass "typecheck"
-  npm run lint || fail "frontend lint failed"
-  pass "lint"
-  npm run test || fail "frontend tests failed"
-  pass "tests"
   cd "$REPO_ROOT"
 fi
 
-# ── 4. Supabase schema checks ────────────────────────────────────────────────
+# ── 3. Supabase schema checks ────────────────────────────────────────────────
 if [ "${SKIP_SUPABASE_SCHEMA_CHECK:-0}" != "1" ]; then
   header "Supabase schema checks"
 
@@ -82,8 +70,8 @@ if [ "${SKIP_SUPABASE_SCHEMA_CHECK:-0}" != "1" ]; then
   pass "schema dependents"
 fi
 
-# ── 5. Smoke E2E (critical path only) ────────────────────────────────────────
-if [ "${SKIP_E2E:-0}" != "1" ]; then
+# ── 4. Smoke E2E (opt-in: RUN_E2E=1) ─────────────────────────────────────────
+if [ "${RUN_E2E:-0}" = "1" ]; then
   header "Smoke E2E (critical-path)"
 
   BACKEND_OK=0
@@ -106,12 +94,12 @@ if [ "${SKIP_E2E:-0}" != "1" ]; then
     echo "      Backend:  uvicorn backend.app.main:app --reload"
     echo "      Frontend: cd frontend && npm run dev"
     echo ""
-    echo "    Then retry the push. Use SKIP_E2E=1 only for non-code changes."
+    echo "    Then retry the push, or push without RUN_E2E=1."
     fail "smoke E2E blocked — start backend + frontend and retry"
   fi
 else
   echo -e "\n${BOLD}── Smoke E2E${RESET}"
-  echo "  Skipped (SKIP_E2E=1)"
+  echo "  Skipped (runs against production after deploy; RUN_E2E=1 to run locally)"
 fi
 
 echo -e "\n${GREEN}${BOLD}All checks passed — pushing.${RESET}\n"

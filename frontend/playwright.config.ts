@@ -74,10 +74,16 @@ export default defineConfig({
     },
   ],
 
-  webServer: {
-    command: "npm run dev",
-    url: process.env.E2E_BASE_URL ?? "http://localhost:3000",
-    reuseExistingServer: true,
-    timeout: 120_000,
-  },
+  // Start a dev server only for local targets; against a deployed site a
+  // failing URL must fail the run, not spawn `npm run dev`.
+  webServer: (process.env.E2E_BASE_URL ?? "http://localhost:3000").startsWith(
+    "http://localhost"
+  )
+    ? {
+        command: "npm run dev",
+        url: process.env.E2E_BASE_URL ?? "http://localhost:3000",
+        reuseExistingServer: true,
+        timeout: 120_000,
+      }
+    : undefined,
 });

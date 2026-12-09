@@ -26,6 +26,8 @@ echo "Backend: $API"
 # Render's starter plan can be cold; /health is retried before anything else is judged.
 for _ in 1 2 3 4 5 6; do [ "$(code "$API/health")" = 200 ] && break; sleep 10; done
 expect "liveness /health" 200 "$API/health"
+# A sleeping database can miss /ready's 2s timeout on the first query; its result is cached 5s.
+for _ in 1 2 3; do [ "$(code "$API/ready")" = 200 ] && break; sleep 6; done
 expect "readiness /ready (database reachable)" 200 "$API/ready"
 expect "API docs disabled (/docs)" 404 "$API/docs"
 expect "OpenAPI schema disabled (/openapi.json)" 404 "$API/openapi.json"

@@ -1,0 +1,86 @@
+name: Production check
+
+# Verifies what users actually get: the deployed backend (Render) and frontend
+# (Vercel), not a local dev build.
+#  - after every successful CI run on main: wait until both platforms serve the
+#    new release, then check it;
+#  - nightly: catches drift without a deploy (paused database, expired keys);
+#  - on demand.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-check
+  cancel-in-progress: false
+
+env:
+  API_URL: https://travelapp-xgvf.onrender.com
+  WEB_URL: https://shtabtravel.vercel.app
+
+jobs:
+  verify:
+    # workflow_run's branch filter matches only a branch *name*: a fork PR from a
+    # branch called "main" would match. Run only for pushes to this repository.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Secrets live in this environment, which only the main branch may use.
+    environment: production-check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Wait for the release to go live
+        if: github.event_name == 'workflow_run'
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bash scripts/wait-for-release.sh "$SHA" 1800
+
+      - name: Production checks (health, readiness, docs off, routes, CORS, headers)
+        run: bash scripts/verify-production.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install E2E dependencies
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Critical user journey against production
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: ${{ env.WEB_URL }}
+          E2E_API_URL: ${{ env.API_URL }}
+          E2E_USER_EMAIL: ${{ secrets.E2E_USER_EMAIL }}
+          E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          E2E_RUN_TRIGGER: production-check
+          # The runner is ephemeral: delete trips orphaned by a cancelled earlier run.
+          E2E_SWEEP_STALE: "1"
+        # Line reporter replaces the config's reporters (run summary, github).
+        # No report/trace artifact upload: artifacts of a public repo are downloadable
+        # by anyone, and traces contain the E2E account's session cookies.
+        run: npx playwright test e2e/specs/smoke/critical-path.spec.ts --reporter=line

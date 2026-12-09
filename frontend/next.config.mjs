@@ -61,6 +61,11 @@ const baseHeaders = [
         },
       ]
     : []),
+  // Deployed commit (set by Vercel at build time); the post-deploy check waits
+  // for it. The repository is public, so the commit id discloses nothing new.
+  ...(process.env.VERCEL_GIT_COMMIT_SHA
+    ? [{ key: "X-Release", value: process.env.VERCEL_GIT_COMMIT_SHA }]
+    : []),
 ];
 
 /** @type {import('next').NextConfig} */

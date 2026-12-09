@@ -268,7 +268,7 @@ Page Object Models in `frontend/e2e/pages/` (LoginPage, TripsListPage, Itinerary
 | Hook | What it runs |
 |------|-------------|
 | `pre-commit` | private-file guard + `ruff check` + `ruff format --check` (fast, ~2-3s) |
-| `pre-push` | private-file guard on every pushed tree, ruff, pytest, typecheck, eslint+prettier, vitest, schema checks (`check_remote_schema.py` + `check_schema_dependents.py`), smoke E2E (`critical-path.spec.ts`); skip E2E with `SKIP_E2E=1` |
+| `pre-push` | private-file guard on every pushed tree, ruff, typecheck, schema checks (`check_remote_schema.py` + `check_schema_dependents.py`, need the DB password so they cannot run in CI). Unit tests, ESLint and the build run in CI. Local smoke E2E is opt-in: `RUN_E2E=1 git push` |
 
 **GitHub Actions (`.github/workflows/ci.yml`):**
 
@@ -282,6 +282,8 @@ Page Object Models in `frontend/e2e/pages/` (LoginPage, TripsListPage, Itinerary
 | `docker-image` | builds the production `Dockerfile`, launches Chromium inside it, boots the app with `APP_ENV=production` and checks `/health` + `/docs` 404 |
 | `dependency-audit` | `npm audit --omit=dev` + `pip-audit -r requirements-prod.txt` |
 
+**Production check (`.github/workflows/production-check.yml`):** after every successful CI run on `main` it waits until Render and Vercel serve the new release (`scripts/wait-for-release.sh`, reading `/health` `release` and the `X-Release` header), then runs `scripts/verify-production.sh` and the critical-path E2E journey against production with the E2E account. Also nightly (05:17 UTC) and on demand. Needs repo secrets `E2E_USER_EMAIL`, `E2E_USER_PASSWORD`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Never upload Playwright traces as artifacts (public repo; traces hold session cookies).
+
 ### Continuous Deployment
 
 Pushing to `main` is a production release. Two platforms deploy from GitHub `Sereas/TravelApp`:
@@ -292,7 +294,7 @@ Pushing to `main` is a production release. Two platforms deploy from GitHub `Ser
 | URL | https://travelapp-xgvf.onrender.com | https://shtabtravel.vercel.app |
 | Trigger | push to `main`, **after GitHub checks pass** (`autoDeployTrigger=checksPass`) | every push; `main` = production, other branches = SSO-protected previews |
 | Skips | build filter: only `backend/**`, `Dockerfile`, `.dockerignore`, `requirements-prod.txt` (tests/docs/scripts ignored) | ignored build step: skips when nothing under `frontend/` changed since the last deployment |
-| Gate | `/health` health check before traffic switches | — (Vercel builds in parallel with CI; the pre-push hook is the gate) |
+| Gate | `/health` health check before traffic switches | Deployment Checks: production domain moves only after GitHub `frontend-lint`, `frontend-test`, `frontend-build` pass (API: `/v2/projects/shtab_travel/checks`) |
 
 **Access (the account owner is `sereas`):**
 - Vercel: CLI `vercel` (logged in as `sereas`); for settings use `vercel api "/v9/projects/shtab_travel?teamId=sereas-projects"` (`-X PATCH --input file.json`). The `vercel` MCP server (user scope, https://mcp.vercel.com) is the alternative. The claude.ai "Vercel" connector belongs to a different account: never use it for this project.
@@ -300,16 +302,16 @@ Pushing to `main` is a production release. Two platforms deploy from GitHub `Ser
 - Secrets: never print secret env values; list names only. Non-secret production settings: `APP_ENV=production`, `FORWARDED_ALLOW_IPS=*`. `SUPABASE_JWT_SECRET` is kept only so a rollback to the April build still authenticates.
 
 **Release procedure:**
-1. Pre-push hook green (start local backend + frontend for the smoke E2E).
+1. Pre-push hook green (add `RUN_E2E=1` with local backend + frontend running when a user flow changed).
 2. Apply any Supabase migration **before** pushing code that needs it (DB first, code second).
 3. Push `main`; watch `vercel ls shtab_travel --scope sereas-projects` and `render deploys list srv-d6r5hl7gi27c73adefn0 -o json`. Render waits for CI (~5 min) before building.
 4. On failure read logs: `render logs --resources <srv> --type build --start <ISO> -o text`, `vercel inspect <url> --logs`.
-5. Verify: `bash scripts/verify-production.sh <sha>` (health, readiness, docs off, current routes present, CORS, frontend security headers, Vercel commit).
+5. Verify: the "Production check" workflow does this automatically; by hand: `bash scripts/wait-for-release.sh <sha>` then `bash scripts/verify-production.sh <sha>`.
 6. Roll back if needed: Render `render deploys create <srv> --commit <good-sha>` / dashboard rollback; Vercel `vercel rollback`.
 
 **Pinned on purpose:** base image `python:3.12-slim-trixie`, `playwright==1.65.3` (an unpinned driver needed a new system lib and broke a release). Bump deliberately and let the `docker-image` job prove it.
 
-**E2E tests run locally only** (pre-push hook + manual `npm run test:e2e`), not in GitHub Actions. They require running backend and frontend instances:
+**Full E2E suite runs locally** (`npm run test:e2e`; smoke only: `npm run test:e2e:smoke`). Only the critical-path journey runs in GitHub Actions, against production. Note: local dev, E2E and production share one Supabase project, so E2E data is real data. Tests delete what they create when they finish; a cancelled run can leave `E2E …` trips behind, which the production check sweeps (`E2E_SWEEP_STALE=1` in `global-setup.ts`) before each run. Local runs require running backend and frontend instances:
 - Backend: `http://0.0.0.0:8000` (run `uvicorn backend.app.main:app --reload`)
 - Frontend: `http://localhost:3000` (run `npm run dev` from `frontend/`)
 

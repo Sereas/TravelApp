@@ -69,6 +69,37 @@ async function getSupabaseToken(
   return data.access_token;
 }
 
+/**
+ * Deletes leftover "E2E …" trips of the E2E account. On an ephemeral CI runner
+ * the teardown manifest is lost when a run is cancelled or times out, so the
+ * production check (E2E_SWEEP_STALE=1) sweeps before it creates new data.
+ * Only the "E2E " name prefix is touched: other trips of the account stay.
+ */
+async function sweepStaleE2ETrips(
+  apiUrl: string,
+  accessToken: string
+): Promise<void> {
+  const headers = { Authorization: `Bearer ${accessToken}` };
+  const res = await fetch(`${apiUrl}/api/v1/trips`, { headers });
+  if (!res.ok)
+    throw new Error(`Listing trips for the sweep returned HTTP ${res.status}`);
+  const trips = (await res.json()) as Array<{ id: string; name: string }>;
+  const stale = trips.filter((t) => t.name.startsWith("E2E "));
+  for (const trip of stale) {
+    const del = await fetch(`${apiUrl}/api/v1/trips/${trip.id}`, {
+      method: "DELETE",
+      headers,
+    });
+    // 404: already gone. 403: the account is only an editor there (not ours to delete).
+    if (!del.ok && del.status !== 404 && del.status !== 403) {
+      throw new Error(
+        `Deleting stale E2E trip ${trip.id} returned HTTP ${del.status}`
+      );
+    }
+  }
+  console.log(`[global-setup] Swept ${stale.length} stale E2E trip(s).`);
+}
+
 export default async function globalSetup(_config: FullConfig): Promise<void> {
   const email = getE2EEmail();
   const password = getE2EPassword();
@@ -84,6 +115,10 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
   // 3. Get access token via Supabase GoTrue API (for API client)
   const accessToken = await getSupabaseToken(email, password);
   fs.writeFileSync(TOKEN_JSON, JSON.stringify({ accessToken }, null, 2));
+
+  if (process.env.E2E_SWEEP_STALE === "1") {
+    await sweepStaleE2ETrips(apiUrl, accessToken);
+  }
 
   // 4. Launch browser and perform login (for storageState cookies)
   const browser = await chromium.launch();

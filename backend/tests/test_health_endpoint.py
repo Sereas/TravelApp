@@ -10,6 +10,16 @@ def test_health_returns_200_and_ok_json(client: TestClient):
     assert response.json() == {"status": "ok"}
 
 
+def test_health_reports_release_when_render_sets_commit(client: TestClient, monkeypatch):
+    """On Render, /health includes the deployed commit so post-deploy checks can wait for it."""
+    from backend.app.routers import infra
+
+    monkeypatch.setattr(infra, "_RELEASE", "9bd8810abc")
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "release": "9bd8810abc"}
+
+
 def test_health_does_not_require_auth_even_when_jwt_required_for_others(
     client: TestClient,
     monkeypatch,

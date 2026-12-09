@@ -1,6 +1,7 @@
 """Infrastructure endpoints: liveness and readiness probes. No auth."""
 
 import asyncio
+import os
 import time
 
 import structlog
@@ -33,11 +34,19 @@ def _db_ping() -> None:
     get_supabase_client().table("trip_members").select("id").limit(1).execute()
 
 
+# Render sets RENDER_GIT_COMMIT on every deploy; the post-deploy check waits for it.
+# The repository is public, so the commit id discloses nothing new.
+_RELEASE = os.getenv("RENDER_GIT_COMMIT", "")[:40]
+
+
 @router.get("/health")
 @limiter.exempt
 def health() -> dict[str, str]:
     """Static liveness probe: the process is up. Does not touch dependencies."""
-    return {"status": "ok"}
+    body = {"status": "ok"}
+    if _RELEASE:
+        body["release"] = _RELEASE
+    return body
 
 
 @router.get("/ready")
