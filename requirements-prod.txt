@@ -11,7 +11,7 @@ python-dotenv>=1.2.1
 structlog>=25.5.0
 slowapi>=0.1.9
 # Browser binaries: Docker runs `playwright install --with-deps chromium` (see Dockerfile).
-playwright>=1.58.0
+playwright==1.65.3  # pinned: a new driver can need new system libs (see Dockerfile)
 
 # Image decode/re-encode for user photo uploads (strips EXIF/GPS). Wheels bundle libjpeg/libwebp.
 pillow>=13.0.0
