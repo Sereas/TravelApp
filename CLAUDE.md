@@ -300,7 +300,7 @@ Pushing to `main` is a production release. Two platforms deploy from GitHub `Ser
 **Access (the account owner is `sereas`):**
 - Vercel: CLI `vercel` (logged in as `sereas`); for settings use `vercel api "/v9/projects/shtab_travel?teamId=sereas-projects"` (`-X PATCH --input file.json`). The `vercel` MCP server (user scope, https://mcp.vercel.com) is the alternative. The claude.ai "Vercel" connector belongs to a different account: never use it for this project.
 - Render: CLI `render` (workspace set). The CLI cannot read or set env vars or the deploy trigger; use the REST API with the CLI's token, read inside the command so it is never printed: `RK=$(awk '/^    key:/{print $2}' ~/.render/cli.yaml); curl -H "Authorization: Bearer $RK" https://api.render.com/v1/services/srv-d6r5hl7gi27c73adefn0/...`. When it expires, ask the user to run `render login`.
-- Secrets: never print secret env values; list names only. Non-secret production settings: `APP_ENV=production`, `FORWARDED_ALLOW_IPS=*`. `SUPABASE_JWT_SECRET` is kept only so a rollback to the April build still authenticates.
+- Secrets: never print secret env values; list names only. Non-secret production settings: `APP_ENV=production`, `FORWARDED_ALLOW_IPS=*`, `TRUSTED_PROXY_HOPS=2` (calibrated 2026-12-09: Render requests carry `xff_chain` `G,C` = client, Cloudflare edge; Render's own health probe sends none). Recalibrate if `client_ip_unexpected_chain` warnings appear in Render logs. `SUPABASE_JWT_SECRET` is kept only so a rollback to the April build still authenticates.
 
 **Release procedure:**
 1. Pre-push hook green (add `RUN_E2E=1` with local backend + frontend running when a user flow changed).
