@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { createBrowserClient } from "@/lib/supabase";
+import { clearTripPrefetch } from "@/features/trip-view/trip-prefetch";
 import { identifyUser, resetUser, track } from "@/lib/analytics";
 
 const AUTH_EVENT_COOKIE = "ph_auth_evt";
@@ -42,14 +43,20 @@ function consumeAuthEventCookie(): void {
 export function AnalyticsIdentity() {
   useEffect(() => {
     const supabase = createBrowserClient();
+    let lastUserId: string | null = null;
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT") {
         resetUser();
+        clearTripPrefetch();
+        lastUserId = null;
         return;
       }
       if (session?.user) {
+        // A different account must never see the previous one's prefetch.
+        if (lastUserId && lastUserId !== session.user.id) clearTripPrefetch();
+        lastUserId = session.user.id;
         identifyUser(session.user);
         consumeAuthEventCookie();
       }

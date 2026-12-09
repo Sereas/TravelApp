@@ -17,6 +17,11 @@ vi.mock("@/lib/supabase", () => ({
   }),
 }));
 
+const clearTripPrefetch = vi.fn();
+vi.mock("@/features/trip-view/trip-prefetch", () => ({
+  clearTripPrefetch: () => clearTripPrefetch(),
+}));
+
 const identifyUser = vi.fn();
 const resetUser = vi.fn();
 const track = vi.fn();
@@ -70,6 +75,29 @@ describe("AnalyticsIdentity", () => {
     expect(resetUser).toHaveBeenCalledTimes(1);
     authCb!("TOKEN_REFRESHED", { user });
     expect(resetUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears the trip prefetch on SIGNED_OUT", () => {
+    render(<AnalyticsIdentity />);
+    authCb!("SIGNED_OUT", null);
+    expect(clearTripPrefetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears the trip prefetch when a different user signs in", () => {
+    render(<AnalyticsIdentity />);
+    authCb!("INITIAL_SESSION", { user });
+    expect(clearTripPrefetch).not.toHaveBeenCalled();
+    authCb!("TOKEN_REFRESHED", { user });
+    authCb!("SIGNED_IN", { user });
+    expect(clearTripPrefetch).not.toHaveBeenCalled();
+    authCb!("SIGNED_IN", { user: { ...user, id: "u2" } });
+    expect(clearTripPrefetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not clear on the first session of an anonymous visitor", () => {
+    render(<AnalyticsIdentity />);
+    authCb!("SIGNED_IN", { user });
+    expect(clearTripPrefetch).not.toHaveBeenCalled();
   });
 
   it("unsubscribes on unmount", () => {

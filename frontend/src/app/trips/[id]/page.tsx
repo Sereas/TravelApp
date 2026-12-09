@@ -44,6 +44,7 @@ import { ChevronLeft, Trash2 } from "lucide-react";
 import { format } from "date-fns";
 import { useItineraryState } from "@/features/itinerary/useItineraryState";
 import { TripView, type AddingLocationMode } from "@/features/trip-view";
+import { takePrefetched } from "@/features/trip-view/trip-prefetch";
 import { usePinHighlight } from "@/features/trip-view/usePinHighlight";
 import { track } from "@/lib/analytics";
 import {
@@ -165,14 +166,20 @@ export default function TripDetailPage() {
     syncLocationSummary,
   } = itineraryState;
 
-  async function fetchData() {
+  // `usePrefetch` is true only for the initial load: the requests started at
+  // the trip-card click are consumed once; every refetch hits the API.
+  async function loadData(usePrefetch: boolean) {
     setError(null);
     setLoading(true);
     try {
+      const pre = <K extends "trip" | "locations" | "members">(key: K) =>
+        usePrefetch ? takePrefetched(tripId, key) : undefined;
       const [tripData, locationsData, membersData] = await Promise.all([
-        api.trips.get(tripId),
-        api.locations.list(tripId),
-        api.members.listMembers(tripId).catch(() => [] as TripMember[]),
+        pre("trip") ?? api.trips.get(tripId),
+        pre("locations") ?? api.locations.list(tripId),
+        (pre("members") ?? api.members.listMembers(tripId)).catch(
+          () => [] as TripMember[]
+        ),
       ]);
       setTrip(tripData);
       setLocations(locationsData);
@@ -192,8 +199,10 @@ export default function TripDetailPage() {
     }
   }
 
+  const fetchData = () => loadData(false);
+
   useEffect(() => {
-    fetchData();
+    void loadData(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripId]);
 

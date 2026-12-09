@@ -5,6 +5,7 @@ import { Calendar, Trash2 } from "lucide-react";
 import { TripGradient } from "@/components/trips/TripGradient";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { markTripNavigation } from "@/lib/analytics/trip-open-timer";
+import { prefetchTrip } from "@/features/trip-view/trip-prefetch";
 
 export interface TripCardProps {
   id: string;
@@ -125,7 +126,17 @@ export function TripCard({
       <Link
         href={href}
         className={classes}
-        onClick={() => markTripNavigation(id)}
+        onClick={(e) => {
+          markTripNavigation(id);
+          // Modified/middle clicks open a new tab: nothing to overlap with.
+          const plain =
+            e.button === 0 &&
+            !e.ctrlKey &&
+            !e.metaKey &&
+            !e.shiftKey &&
+            !e.altKey;
+          if (plain) prefetchTrip(id);
+        }}
       >
         {content}
       </Link>

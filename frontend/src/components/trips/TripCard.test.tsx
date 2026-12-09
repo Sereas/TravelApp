@@ -1,5 +1,5 @@
 /// <reference types="vitest/globals" />
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TripCard } from "./TripCard";
 
@@ -8,7 +8,14 @@ vi.mock("@/lib/analytics/trip-open-timer", () => ({
   markTripNavigation: (...a: unknown[]) => markTripNavigation(...a),
 }));
 
+const prefetchTrip = vi.fn();
+vi.mock("@/features/trip-view/trip-prefetch", () => ({
+  prefetchTrip: (...a: unknown[]) => prefetchTrip(...a),
+}));
+
 describe("TripCard", () => {
+  beforeEach(() => prefetchTrip.mockClear());
+
   it("renders trip name", () => {
     render(<TripCard id="1" name="Paris Trip" />);
     expect(screen.getByText("Paris Trip")).toBeInTheDocument();
@@ -62,5 +69,23 @@ describe("TripCard", () => {
     render(<TripCard id="trip-9" name="Trip" href="/trips/trip-9" />);
     await userEvent.click(screen.getByRole("link"));
     expect(markTripNavigation).toHaveBeenCalledWith("trip-9");
+  });
+
+  it("prefetches the trip on a plain left click", async () => {
+    render(<TripCard id="trip-9" name="Trip" href="/trips/trip-9" />);
+    await userEvent.click(screen.getByRole("link"));
+    expect(prefetchTrip).toHaveBeenCalledWith("trip-9");
+  });
+
+  it.each([
+    ["ctrl", { ctrlKey: true }],
+    ["meta", { metaKey: true }],
+    ["shift", { shiftKey: true }],
+    ["alt", { altKey: true }],
+    ["middle button", { button: 1 }],
+  ])("does not prefetch on %s click", (_name, init) => {
+    render(<TripCard id="trip-9" name="Trip" href="/trips/trip-9" />);
+    fireEvent.click(screen.getByRole("link"), init);
+    expect(prefetchTrip).not.toHaveBeenCalled();
   });
 });

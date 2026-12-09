@@ -26,6 +26,7 @@ import {
   type MoveTarget,
 } from "@/lib/itinerary-mutations";
 import type { TimePeriod } from "@/lib/itinerary-derived";
+import { takePrefetched } from "@/features/trip-view/trip-prefetch";
 import { withOptimisticUpdate } from "./withOptimisticUpdate";
 import { useFetchAndPatchRouteMetrics } from "./useFetchAndPatchRouteMetrics";
 
@@ -114,7 +115,12 @@ export function useItineraryState({
     setItineraryError(null);
     if (!hasFetchedRef.current) setItineraryLoading(true);
     try {
-      const data = await api.itinerary.get(tripId);
+      // Only the first load may use the request started at the card click;
+      // every later refetch must hit the API.
+      const prefetched = hasFetchedRef.current
+        ? undefined
+        : takePrefetched(tripId, "itinerary");
+      const data = await (prefetched ?? api.itinerary.get(tripId));
       setItinerary(data);
 
       // Auto-recalculate routes whose segment count doesn't match the
