@@ -6,7 +6,7 @@ uvicorn[standard]>=0.56.0
 PyJWT[crypto]>=2.15.1
 python-multipart>=0.0.34
 pydantic[email]>=2.12.5
-supabase>=2.27.0
+supabase>=2.34.1
 python-dotenv>=1.2.1
 structlog>=25.5.0
 # Product analytics (PostHog Cloud EU); no-op without POSTHOG_API_KEY.
