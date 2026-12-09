@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  API_URL: https://travelapp-xgvf.onrender.com
+  API_URL: https://travelapp-sg.onrender.com
   WEB_URL: https://shtabtravel.vercel.app
 
 jobs:

@@ -177,7 +177,7 @@ jobs:
         # Pathspec: keep in sync with CLAUDE.md "Continuous Deployment" and
         # scripts/wait-for-release.sh.
         run: |
-          live="$(curl -s --max-time 60 https://travelapp-xgvf.onrender.com/health \
+          live="$(curl -s --max-time 60 https://travelapp-sg.onrender.com/health \
             | python3 -c "import sys,json; print(json.load(sys.stdin).get('release',''))" 2>/dev/null || true)"
           echo "Live backend release: ${live:-unknown}"
           if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$live^{commit}" 2>/dev/null \

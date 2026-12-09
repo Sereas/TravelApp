@@ -6,7 +6,7 @@
 
 set -u
 
-API="${API_URL:-https://travelapp-xgvf.onrender.com}"
+API="${API_URL:-https://travelapp-sg.onrender.com}"
 WEB="${WEB_URL:-https://shtabtravel.vercel.app}"
 EXPECTED_SHA="${1:-}"
 

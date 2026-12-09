@@ -14,7 +14,7 @@ set -u
 
 SHA="${1:?usage: wait-for-release.sh <commit-sha> [timeout-seconds]}"
 TIMEOUT="${2:-1800}"
-API="${API_URL:-https://travelapp-xgvf.onrender.com}"
+API="${API_URL:-https://travelapp-sg.onrender.com}"
 WEB="${WEB_URL:-https://shtabtravel.vercel.app}"
 
 # Keep in sync with the Render build filter (CLAUDE.md "Continuous Deployment").

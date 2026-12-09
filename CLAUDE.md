@@ -303,21 +303,21 @@ Pushing to `main` is a production release. Two platforms deploy from GitHub `Ser
 
 | | Backend | Frontend |
 |---|---|---|
-| Platform | Render web service `TravelApp` (`srv-d6r5hl7gi27c73adefn0`, workspace `tea-d6r58u2a214c739onoig`, Oregon, starter, Docker) | Vercel project `shtab_travel` (team `sereas-projects`, root `frontend/`, Node 24.x, functions `iad1`) |
-| URL | https://travelapp-xgvf.onrender.com | https://shtabtravel.vercel.app |
+| Platform | Render web service `TravelApp-SG` (`srv-dccjimmtlv9c73dau1q0`, workspace `tea-d6r58u2a214c739onoig`, Singapore, starter, Docker). Singapore because Supabase is in `ap-south-1` (Mumbai): from Oregon every DB round trip crossed the Pacific (trip loads took 2-6 s). (moved 2026-12-09; the Oregon service was deleted, so a rollback means redeploying an older commit here) | Vercel project `shtab_travel` (team `sereas-projects`, root `frontend/`, Node 24.x, functions `iad1`) |
+| URL | https://travelapp-sg.onrender.com | https://shtabtravel.vercel.app |
 | Trigger | CI job `deploy-backend` calls the Render deploy hook with `ref=<sha>` after `lint`, `test`, `docker-image` pass on a push to `main` (Render auto-deploy is **off**; hook URL is secret `RENDER_DEPLOY_HOOK_URL` in the main-only `production-deploy` environment). Do not use Render's `checksPass`: it waits for every check on the commit, including the production check, which waits for the deploy (deadlock). | every push; `main` = production, other branches = SSO-protected previews |
 | Skips | `deploy-backend` deploys only if the push changed `backend/**` (minus tests/docs/scripts), `Dockerfile`, `.dockerignore` or `requirements-prod.txt` | ignored build step: skips when nothing under `frontend/` changed since the last deployment |
 | Gate | `/health` health check before traffic switches | Deployment Checks: production domain moves only after GitHub `frontend-lint`, `frontend-test`, `frontend-build` pass (API: `/v2/projects/shtab_travel/checks`) |
 
 **Access (the account owner is `sereas`):**
 - Vercel: CLI `vercel` (logged in as `sereas`); for settings use `vercel api "/v9/projects/shtab_travel?teamId=sereas-projects"` (`-X PATCH --input file.json`). The `vercel` MCP server (user scope, https://mcp.vercel.com) is the alternative. The claude.ai "Vercel" connector belongs to a different account: never use it for this project.
-- Render: CLI `render` (workspace set). The CLI cannot read or set env vars or the deploy trigger; use the REST API with the CLI's token, read inside the command so it is never printed: `RK=$(awk '/^    key:/{print $2}' ~/.render/cli.yaml); curl -H "Authorization: Bearer $RK" https://api.render.com/v1/services/srv-d6r5hl7gi27c73adefn0/...`. When it expires, ask the user to run `render login`.
-- Secrets: never print secret env values; list names only. Non-secret production settings: `APP_ENV=production`, `FORWARDED_ALLOW_IPS=*`, `TRUSTED_PROXY_HOPS=2` (calibrated 2026-12-09: Render requests carry `xff_chain` `G,C` = client, Cloudflare edge; Render's own health probe sends none). Recalibrate if `client_ip_unexpected_chain` warnings appear in Render logs. `SUPABASE_JWT_SECRET` is kept only so a rollback to the April build still authenticates.
+- Render: CLI `render` (workspace set). The CLI cannot read or set env vars or the deploy trigger; use the REST API with the CLI's token, read inside the command so it is never printed: `RK=$(awk '/^    key:/{print $2}' ~/.render/cli.yaml); curl -H "Authorization: Bearer $RK" https://api.render.com/v1/services/srv-dccjimmtlv9c73dau1q0/...`. When it expires, ask the user to run `render login`.
+- Secrets: never print secret env values; list names only. Non-secret production settings: `APP_ENV=production`, `FORWARDED_ALLOW_IPS=*`, `TRUSTED_PROXY_HOPS=2` (calibrated 2026-12-09 and re-verified on the Singapore service: Render requests carry `xff_chain` `G,C` = client, Cloudflare edge; Render's own health probe sends none). Recalibrate if `client_ip_unexpected_chain` warnings appear in Render logs. `SUPABASE_JWT_SECRET` is kept only so a rollback to the April build still authenticates.
 
 **Release procedure:**
 1. Pre-push hook green (add `RUN_E2E=1` with local backend + frontend running when a user flow changed).
 2. Apply any Supabase migration **before** pushing code that needs it (DB first, code second).
-3. Push `main`; watch `gh run list`, `vercel ls shtab_travel --scope sereas-projects` and `render deploys list srv-d6r5hl7gi27c73adefn0 -o json`. Render builds when CI's `deploy-backend` job calls the hook (~4 min after push). Manual deploy: `render deploys create <srv> --commit <full-sha>`.
+3. Push `main`; watch `gh run list`, `vercel ls shtab_travel --scope sereas-projects` and `render deploys list srv-dccjimmtlv9c73dau1q0 -o json`. Render builds when CI's `deploy-backend` job calls the hook (~4 min after push). Manual deploy: `render deploys create <srv> --commit <full-sha>`.
 4. On failure read logs: `render logs --resources <srv> --type build --start <ISO> -o text`, `vercel inspect <url> --logs`.
 5. Verify: the "Production check" workflow does this automatically; by hand: `bash scripts/wait-for-release.sh <sha>` then `bash scripts/verify-production.sh <sha>`.
 6. Roll back if needed: Render `render deploys create <srv> --commit <good-sha>` / dashboard rollback; Vercel `vercel rollback`.
