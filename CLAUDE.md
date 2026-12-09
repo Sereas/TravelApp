@@ -247,6 +247,8 @@ Route metrics are computed lazily: segments are only calculated when the user vi
 
 **Frontend:** Vitest + React Testing Library (59 test files, jsdom). Test files co-located with components (`*.test.tsx`) and in feature modules.
 
+**Google integration coverage (known gap):** no automated test makes a real Google call. Unit tests mock the clients; `@live` tests are deselected by default; `typeahead-autocomplete.spec.ts` intercepts Google responses; routes/add-location specs hit Google but the full E2E suite runs only locally by hand; the production check's critical path avoids Google to save quota. Google-side failures (billing, disabled API, key restrictions) therefore go unnoticed: the backend logs `places_autocomplete_failed` without Google's status and returns a generic 400. In December 2026 both keys returned `403 PERMISSION_DENIED` because the Google Cloud free trial had ended. To check by hand: one call to `places:autocomplete` with the key (a 403 with no reason = billing/project problem; a 400 = bad key).
+
 **E2E:** Playwright tests (33 specs) in `frontend/e2e/specs/` organized by domain:
 - `auth/` — login, logout, signup-and-reset
 - `locations/` — add, edit/delete, features, Google list import, typeahead-autocomplete
@@ -309,6 +311,8 @@ Pushing to `main` is a production release. Two platforms deploy from GitHub `Ser
 4. On failure read logs: `render logs --resources <srv> --type build --start <ISO> -o text`, `vercel inspect <url> --logs`.
 5. Verify: the "Production check" workflow does this automatically; by hand: `bash scripts/wait-for-release.sh <sha>` then `bash scripts/verify-production.sh <sha>`.
 6. Roll back if needed: Render `render deploys create <srv> --commit <good-sha>` / dashboard rollback; Vercel `vercel rollback`.
+
+**Google Cloud** (project `travelapp-488520`, owns the Places key `Dev_API`, restricted to `places.googleapis.com`, and the Routes key `Routes_getter`): CLI `gcloud` (logged in as the project owner; binary in `/opt/homebrew/share/google-cloud-sdk/bin`). Spending is capped in three layers (Render `GOOGLE_GLOBAL_DAILY_CAP_*`, Google per-day quotas, and a $5/month budget whose Pub/Sub message makes the `billing-kill` Cloud Run function unlink billing); see `infra/gcp/billing-kill/README.md`. If Places/Routes return `403 PERMISSION_DENIED`, check `gcloud billing projects describe travelapp-488520` first: billing off means the trial lapsed or the kill switch fired.
 
 **Pinned on purpose:** base image `python:3.12-slim-trixie`, `playwright==1.65.3` (an unpinned driver needed a new system lib and broke a release). Bump deliberately and let the `docker-image` job prove it.
 
