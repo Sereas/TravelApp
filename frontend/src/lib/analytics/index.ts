@@ -74,6 +74,20 @@ export interface EventMap {
   invite_signup_clicked: undefined;
   invite_login_clicked: undefined;
   shared_trip_viewed: { result: "ok" | "not_found" | "error" };
+  trip_opened: {
+    title_visible_ms?: number;
+    places_usable_ms?: number;
+    itinerary_ready_ms?: number;
+    map_ready_ms?: number;
+    nav: "soft" | "hard";
+    reopen: boolean;
+    place_count: number;
+    place_bucket: "0-20" | "21-60" | "61+";
+    day_count: number;
+    device: "mobile" | "desktop";
+    timed_out: boolean;
+    abandoned: boolean;
+  };
   trip_tab_viewed: { tab: string; read_only: boolean };
 }
 

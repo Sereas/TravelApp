@@ -283,3 +283,25 @@ describe("/ingest proxy — responses", () => {
     expect(res.status).toBe(502);
   });
 });
+
+describe("web vitals script relay", () => {
+  it.each([
+    "/ingest/static/web-vitals.js",
+    "/ingest/static/web-vitals-with-attribution.js",
+  ])("relays %s as JavaScript", async (path) => {
+    fetchMock.mockResolvedValue(
+      new Response("/* js */", {
+        status: 200,
+        headers: { "content-type": "application/javascript; charset=utf-8" },
+      })
+    );
+    const res = await GET(req(path));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe(
+      "application/javascript; charset=utf-8"
+    );
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      "https://eu-assets.i.posthog.com/static/web-vitals"
+    );
+  });
+});

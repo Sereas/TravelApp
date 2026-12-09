@@ -68,6 +68,8 @@ interface ItineraryDayMapProps {
    *  the parent sets this to the location_id so the corresponding pin
    *  gets the `isHovered` visual treatment (scale + pulse). */
   highlightedLocationId?: string | null;
+  /** Called once when the MapLibre map fires its first `load` (timing only). */
+  onMapLoad?: () => void;
 }
 
 export function ItineraryDayMap({
@@ -83,6 +85,7 @@ export function ItineraryDayMap({
   onLocationDelete,
   readOnly,
   highlightedLocationId,
+  onMapLoad,
 }: ItineraryDayMapProps & { compact?: boolean }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -96,6 +99,10 @@ export function ItineraryDayMap({
   const hoveredLocationIdRef = useRef<string | null>(null);
   const cursorPosRef = useRef<{ x: number; y: number } | null>(null);
   const renderAllMarkersRef = useRef<(() => void) | null>(null);
+  const onMapLoadRef = useRef(onMapLoad);
+  useLayoutEffect(() => {
+    onMapLoadRef.current = onMapLoad;
+  }, [onMapLoad]);
   // onPinClick held in a ref so the map-building effect doesn't re-run on
   // every parent render just because the callback identity changed. The
   // sync runs in a layout effect (not a passive effect) so the ref is
@@ -512,6 +519,7 @@ export function ItineraryDayMap({
     }[] = [];
 
     map.once("load", () => {
+      onMapLoadRef.current?.();
       // Add route polylines (read via ref so the effect doesn't depend on
       // the routes array reference — only on routesStructKey).
       const currentRoutes = routesRef.current;

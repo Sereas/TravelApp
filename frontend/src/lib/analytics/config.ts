@@ -19,7 +19,8 @@ export function buildPosthogConfig(uiHost?: string): Partial<PostHogConfig> {
     capture_heatmaps: false,
     capture_dead_clicks: false,
     disable_surveys: true,
-    capture_performance: false,
+    // Web Vitals only; per-request network timing stays off.
+    capture_performance: { web_vitals: true, network_timing: false },
     // Autocapture must not record element text or attribute values (trip,
     // location and member names, emails).
     mask_all_text: true,

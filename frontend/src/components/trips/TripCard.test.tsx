@@ -3,6 +3,11 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TripCard } from "./TripCard";
 
+const markTripNavigation = vi.fn();
+vi.mock("@/lib/analytics/trip-open-timer", () => ({
+  markTripNavigation: (...a: unknown[]) => markTripNavigation(...a),
+}));
+
 describe("TripCard", () => {
   it("renders trip name", () => {
     render(<TripCard id="1" name="Paris Trip" />);
@@ -50,5 +55,12 @@ describe("TripCard", () => {
     card.focus();
     await userEvent.keyboard("{Enter}");
     expect(handleClick).toHaveBeenCalledWith("trip-42");
+  });
+
+  it("marks the trip navigation when the link is clicked", async () => {
+    markTripNavigation.mockClear();
+    render(<TripCard id="trip-9" name="Trip" href="/trips/trip-9" />);
+    await userEvent.click(screen.getByRole("link"));
+    expect(markTripNavigation).toHaveBeenCalledWith("trip-9");
   });
 });

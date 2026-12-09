@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Calendar, Trash2 } from "lucide-react";
 import { TripGradient } from "@/components/trips/TripGradient";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { markTripNavigation } from "@/lib/analytics/trip-open-timer";
 
 export interface TripCardProps {
   id: string;
@@ -121,7 +122,11 @@ export function TripCard({
 
   if (href) {
     return (
-      <Link href={href} className={classes}>
+      <Link
+        href={href}
+        className={classes}
+        onClick={() => markTripNavigation(id)}
+      >
         {content}
       </Link>
     );

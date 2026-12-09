@@ -370,3 +370,56 @@ describe("scrubEvent — autocapture labels (M1)", () => {
     expect(cr.properties.other).toBe("[email]");
   });
 });
+
+describe("scrubEvent — $web_vitals (capture_performance.web_vitals)", () => {
+  // Shape from posthog-js 1.458: one `$web_vitals` event with $current_url and,
+  // per metric, `$web_vitals_<NAME>_value` and a nested `$web_vitals_<NAME>_event`
+  // (web-vitals metric incl. attribution: element selector, resource url,
+  // interaction target) whose strings may carry URLs, tokens and text.
+  const event = {
+    event: "$web_vitals",
+    properties: {
+      $current_url: "https://shtabtravel.vercel.app/shared/SHARETOKEN123/",
+      $pathname: "/shared/SHARETOKEN123",
+      $referrer: "https://shtabtravel.vercel.app/invite/INVITETOKEN456#frag",
+      $web_vitals_LCP_value: 1234.5,
+      $web_vitals_LCP_event: {
+        name: "LCP",
+        value: 1234.5,
+        rating: "good",
+        navigationType: "navigate",
+        $current_url: "https://shtabtravel.vercel.app/invite/INVITETOKEN456",
+        attribution: {
+          element: "a[href='/shared/SHARETOKEN123'][title='bob@example.com']",
+          url: "https://shtabtravel.vercel.app/shared/SHARETOKEN123/cover.jpg?token=abc",
+        },
+      },
+      $web_vitals_INP_value: 80,
+      $web_vitals_INP_event: {
+        name: "INP",
+        value: 80,
+        attribution: {
+          interactionTarget: "button[aria-label='Invite alice@example.com']",
+        },
+      },
+    },
+  };
+
+  it("scrubs tokens, credential params and emails in every nested field", () => {
+    const out = scrubEvent(event as never);
+    const json = JSON.stringify(out);
+    expect(json).not.toContain("SHARETOKEN123");
+    expect(json).not.toContain("INVITETOKEN456");
+    expect(json).not.toContain("bob@example.com");
+    expect(json).not.toContain("alice@example.com");
+    expect(json).not.toContain("token=abc");
+    expect(json).not.toContain("#frag");
+    const props = out!.properties as Record<string, unknown>;
+    expect(props.$current_url).toContain("/shared/:token");
+    // numeric measurements survive untouched
+    expect(props.$web_vitals_LCP_value).toBe(1234.5);
+    expect((props.$web_vitals_LCP_event as { value: number }).value).toBe(
+      1234.5
+    );
+  });
+});

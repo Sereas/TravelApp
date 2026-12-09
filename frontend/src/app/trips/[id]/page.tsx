@@ -46,6 +46,12 @@ import { useItineraryState } from "@/features/itinerary/useItineraryState";
 import { TripView, type AddingLocationMode } from "@/features/trip-view";
 import { usePinHighlight } from "@/features/trip-view/usePinHighlight";
 import { track } from "@/lib/analytics";
+import {
+  afterPaint,
+  startTripOpen,
+  type TripOpenTimer,
+} from "@/lib/analytics/trip-open-timer";
+import { TripOpenTimerContext } from "@/lib/analytics/trip-open-context";
 
 /** The dates the user is trying to move the trip to (and came from). */
 interface DateChangeTarget {
@@ -190,6 +196,38 @@ export default function TripDetailPage() {
     fetchData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripId]);
+
+  // Open-time measurement (no behaviour change). One timer per trip id; the
+  // release/acquire pair keeps React StrictMode's double mount to one event.
+  const [openTimer, setOpenTimer] = useState<TripOpenTimer | null>(null);
+  useEffect(() => {
+    const timer = startTripOpen(tripId);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the timer is an external resource handed to context consumers
+    setOpenTimer(timer);
+    return () => {
+      timer.release();
+      setOpenTimer(null);
+    };
+  }, [tripId]);
+
+  const tripReady = !loading && !error && trip != null;
+  useEffect(() => {
+    if (!openTimer || !tripReady) return;
+    afterPaint(() => {
+      openTimer.mark("title_visible");
+      // Coincides with title_visible while one spinner gates both; will diverge once progressive rendering lands.
+      openTimer.mark("places_usable");
+    });
+  }, [openTimer, tripReady]);
+
+  const itineraryLoaded = itinerary != null;
+  const placeCount = locations.length;
+  const dayCount = itinerary?.days.length ?? 0;
+  useEffect(() => {
+    if (!openTimer || !tripReady || !itineraryLoaded) return;
+    openTimer.finish({ place_count: placeCount, day_count: dayCount });
+    afterPaint(() => openTimer.mark("itinerary_ready"));
+  }, [openTimer, tripReady, itineraryLoaded, placeCount, dayCount]);
 
   if (loading) {
     return (
@@ -684,7 +722,7 @@ export default function TripDetailPage() {
   };
 
   return (
-    <>
+    <TripOpenTimerContext.Provider value={openTimer}>
       {notice && (
         <div
           role="alert"
@@ -814,6 +852,6 @@ export default function TripDetailPage() {
             />
           );
         })()}
-    </>
+    </TripOpenTimerContext.Provider>
   );
 }

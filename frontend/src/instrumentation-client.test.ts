@@ -83,7 +83,7 @@ describe("buildPosthogConfig", () => {
       capture_heatmaps: false,
       capture_dead_clicks: false,
       disable_surveys: true,
-      capture_performance: false,
+      capture_performance: { web_vitals: true, network_timing: false },
       mask_personal_data_properties: true,
       mask_all_text: true,
       mask_all_element_attributes: true,

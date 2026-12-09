@@ -13,6 +13,7 @@ import {
   type ItineraryDayMapLocation,
 } from "@/components/itinerary/ItineraryDayMap";
 import type { Location } from "@/lib/api";
+import { useTripOpenMapLoad } from "@/lib/analytics/trip-open-context";
 
 interface SidebarLocationMapProps {
   locations: Location[];
@@ -58,6 +59,7 @@ export function SidebarLocationMap({
   highlightedLocationId,
 }: SidebarLocationMapProps) {
   const [fullscreen, setFullscreen] = useState(false);
+  const onMapLoad = useTripOpenMapLoad();
 
   const mapLocations = useMemo<ItineraryDayMapLocation[]>(
     () =>
@@ -120,6 +122,7 @@ export function SidebarLocationMap({
             focusSeq={focusSeq}
             onPinClick={onPinClick}
             highlightedLocationId={highlightedLocationId}
+            onMapLoad={onMapLoad}
           />
         </div>
       </div>

@@ -79,7 +79,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 const track = vi.fn();
-vi.mock("@/lib/analytics", () => ({ track: (...a: unknown[]) => track(...a) }));
+// trip_opened (open-time measurement) has its own test file.
+vi.mock("@/lib/analytics", () => ({
+  track: (...a: unknown[]) => {
+    if (a[0] !== "trip_opened") track(...a);
+  },
+}));
 
 const m = {
   getTrip: vi.fn(),
