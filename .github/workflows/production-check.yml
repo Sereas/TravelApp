@@ -36,7 +36,9 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, which the frontend's @playwright/test 1.58 cannot install browsers on.
+    # Move to ubuntu-latest when @playwright/test is upgraded.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Secrets live in this environment, which only the main branch may use.
     environment: production-check

@@ -5,10 +5,9 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from slowapi.util import get_remote_address
 
 from backend.app.core.config import get_settings
-from backend.app.core.rate_limit import limiter
+from backend.app.core.rate_limit import client_ip, limiter
 from backend.app.db.supabase import get_supabase_client
 from backend.app.dependencies import get_current_user_id
 from backend.app.models.schemas import (
@@ -77,7 +76,7 @@ def _find_current_share(supabase, trip_id: UUID) -> tuple[dict | None, bool]:
     response_model=SharedTripResponse,
     response_model_exclude_none=True,
 )
-@limiter.limit("60/minute", key_func=get_remote_address)
+@limiter.limit("60/minute", key_func=client_ip)
 def get_shared_trip(
     request: Request,
     share_token: str,

@@ -7,11 +7,10 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
-from slowapi.util import get_remote_address
 
 from backend.app.core.config import get_settings
 from backend.app.core.db_errors import error_log_fields, rpc_error_text
-from backend.app.core.rate_limit import get_user_rate_limit_key, limiter
+from backend.app.core.rate_limit import client_ip, get_user_rate_limit_key, limiter
 from backend.app.db.supabase import get_supabase_client
 from backend.app.dependencies import get_current_user_email, get_current_user_id
 from backend.app.models.schemas import (
@@ -239,7 +238,7 @@ invite_router = APIRouter(tags=["invitations"])
 
 
 @invite_router.get("/invitations/{token}", response_model=InvitePreviewResponse)
-@limiter.limit("30/minute", key_func=get_remote_address)
+@limiter.limit("30/minute", key_func=client_ip)
 def get_invite_preview(
     request: Request,
     token: Annotated[str, Path(max_length=128)],

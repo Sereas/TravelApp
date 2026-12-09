@@ -29,6 +29,20 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
+def _parse_trusted_proxy_hops(raw: str | None) -> int:
+    """Parse ``TRUSTED_PROXY_HOPS``: integer 0..5 (unset/blank = 0); else refuse to start."""
+    value = (raw or "").strip()
+    if not value:
+        return 0
+    try:
+        hops = int(value)
+    except ValueError:
+        hops = -1
+    if not 0 <= hops <= 5:
+        raise ValueError(f"TRUSTED_PROXY_HOPS must be an integer between 0 and 5, got: {raw!r}")
+    return hops
+
+
 _DEV_CORS_ORIGINS = (
     "http://localhost:3000",
     "http://localhost:3001",
@@ -174,6 +188,9 @@ class Settings:
 
         # H4: rate-limit storage (default in-memory; use redis:// for multi-instance).
         self.rate_limit_storage_uri: str = os.getenv("RATE_LIMIT_STORAGE_URI", "") or "memory://"
+
+        # Number of trusted reverse proxies that append to X-Forwarded-For (0 = use socket peer).
+        self.trusted_proxy_hops: int = _parse_trusted_proxy_hops(os.getenv("TRUSTED_PROXY_HOPS"))
 
         # A5: DB client timeouts (seconds) and worker threadpool size.
         self.db_timeout_seconds: int = _int_env("DB_TIMEOUT_SECONDS", 10)

@@ -91,9 +91,9 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-  # Builds the exact image Render deploys and smoke-tests it. Render waits for
-  # this workflow's checks to pass (autoDeployTrigger=checksPass), so a broken
-  # Dockerfile or system dependency stops here instead of failing in production.
+  # Builds the exact image Render deploys and smoke-tests it. deploy-backend
+  # needs this job, so a broken Dockerfile or system dependency stops here
+  # instead of failing in production.
   docker-image:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -148,3 +148,62 @@ jobs:
         run: |
           pip install pip-audit
           pip-audit -r requirements-prod.txt
+
+  # Releases the backend. Render's own auto-deploy is off: CI decides, so a
+  # backend release always follows green lint, tests and production-image checks
+  # for this exact commit (Render's "wait for checks" also waited on unrelated
+  # checks such as the production check, which itself waits for the deploy).
+  deploy-backend:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [lint, test, docker-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production-deploy
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-backend
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Does production lack backend changes from this commit?
+        id: changed
+        # Compares with the release production actually runs (/health "release"),
+        # not with the previous push: a backend commit whose CI failed is still
+        # deployed by the next green push. Unknown live release -> deploy.
+        # Pathspec: keep in sync with CLAUDE.md "Continuous Deployment" and
+        # scripts/wait-for-release.sh.
+        run: |
+          live="$(curl -s --max-time 60 https://travelapp-xgvf.onrender.com/health \
+            | python3 -c "import sys,json; print(json.load(sys.stdin).get('release',''))" 2>/dev/null || true)"
+          echo "Live backend release: ${live:-unknown}"
+          if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$live^{commit}" 2>/dev/null \
+             || ! git merge-base --is-ancestor "$live" "$GITHUB_SHA"; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --quiet "$live" "$GITHUB_SHA" -- backend Dockerfile .dockerignore requirements-prod.txt \
+               ':!backend/tests' ':!backend/docs' ':!backend/scripts'; then
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Trigger Render deploy of this commit
+        if: steps.changed.outputs.deploy == 'true'
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          test -n "$HOOK" || { echo "RENDER_DEPLOY_HOOK_URL is not set"; exit 1; }
+          # A superseded commit never deploys: if main moved on, the newer run
+          # deploys (and compares against the live release, so nothing is lost).
+          tip="$(git ls-remote https://github.com/${{ github.repository }} refs/heads/main | cut -f1)"
+          [ -n "$tip" ] || { echo "git ls-remote failed: cannot tell whether this commit is still main"; exit 1; }
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "main is now at ${tip::7}; skipping deploy of superseded ${GITHUB_SHA::7}"
+            exit 0
+          fi
+          # No --retry: a retried POST could deploy twice. The URL is never printed.
+          curl -fsS --connect-timeout 10 --max-time 30 -X POST "$HOOK&ref=$GITHUB_SHA" -o /dev/null
+          echo "Render deploy requested for ${GITHUB_SHA::7}"

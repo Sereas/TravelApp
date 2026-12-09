@@ -117,3 +117,43 @@ def test_setup_logging_disables_uvicorn_access_and_quiets_httpx():
     assert logging.getLogger("uvicorn.access").disabled is True
     assert logging.getLogger("httpx").level >= logging.WARNING
     assert logging.getLogger("httpcore").level >= logging.WARNING
+
+
+@pytest.mark.parametrize(
+    "headers,expected",
+    [
+        ({}, ""),
+        ({"X-Forwarded-For": "8.8.8.8"}, "G"),
+        ({"X-Forwarded-For": "SECRETIP, 10.2.2.2, 104.16.0.1"}, "X,P,C"),
+    ],
+)
+def test_xff_chain_logged_as_shape_only(headers, expected, caplog):
+    mini = FastAPI()
+    mini.add_middleware(RequestLoggingMiddleware)
+
+    @mini.get("/x")
+    def ok():
+        return {}
+
+    caplog.set_level(logging.DEBUG)
+    TestClient(mini).get("/x", headers=headers)
+    event = _http_events(caplog)[-1]
+    assert event["xff_chain"] == expected
+    assert "xff_hops" not in event
+    logged = _everything_logged(caplog)
+    for leaked in ("SECRETIP", "10.2.2.2", "104.16.0.1", "8.8.8.8"):
+        assert leaked not in logged
+
+
+def test_xff_chain_counts_multiple_header_lines(caplog):
+    mini = FastAPI()
+    mini.add_middleware(RequestLoggingMiddleware)
+
+    @mini.get("/x")
+    def ok():
+        return {}
+
+    caplog.set_level(logging.DEBUG)
+    headers = [("X-Forwarded-For", "8.8.8.8, 10.0.0.1"), ("X-Forwarded-For", "104.16.0.1")]
+    TestClient(mini).get("/x", headers=headers)
+    assert _http_events(caplog)[-1]["xff_chain"] == "G,P,C"

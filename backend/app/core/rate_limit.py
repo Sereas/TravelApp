@@ -17,11 +17,11 @@ from slowapi.middleware import (
     _should_exempt,
     sync_check_limits,
 )
-from slowapi.util import get_remote_address
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Match
 
+from backend.app.core.client_ip import client_ip
 from backend.app.core.config import get_settings
 
 
@@ -37,7 +37,7 @@ def get_user_rate_limit_key(request: Request) -> str:
     user_id = getattr(request.state, "user_id", None)
     if isinstance(user_id, UUID):
         return str(user_id)
-    return get_remote_address(request)
+    return client_ip(request)
 
 
 limiter = Limiter(

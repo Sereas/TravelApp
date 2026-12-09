@@ -71,7 +71,8 @@ docker-compose --profile dev up   # Dev with hot-reload
 - `SUPABASE_JWT_ISSUER` — optional override of the expected JWT issuer (default `<SUPABASE_URL>/auth/v1`)
 - `CORS_ALLOWED_ORIGINS` — comma-separated list; in production an empty value falls back to the `FRONTEND_BASE_URL` origin only, and `*` refuses to start
 - `RATE_LIMIT_STORAGE_URI` — slowapi storage (default `memory://`; use `redis://…` when running more than one instance)
-- `FORWARDED_ALLOW_IPS` — (Docker/uvicorn) proxy IPs/CIDRs trusted for `X-Forwarded-For`, so rate limits key on the real client IP (default `127.0.0.1`)
+- `TRUSTED_PROXY_HOPS` — integer 0..5 (default `0` = use the socket peer); number of trusted proxies that each append one `X-Forwarded-For` entry. The rate-limit key (`client_ip` in `core/client_ip.py`) is the entry N-th from the right (IPv6 keyed on its /64, IPv4-mapped folded to IPv4), so client-supplied left-side entries cannot be spoofed. Calibrate: send one request without `X-Forwarded-For`, read `xff_chain` on its `request_completed` log line (one class letter per entry: G global, C Cloudflare, P private/CGNAT/reserved, X invalid; never values), and set the variable to the position-from-right of the right-most `G`. With hops > 0 the socket peer is never used (it is client-controlled under uvicorn `*`): a chain that is too short, has a blank/invalid selected entry, or has a non-proxy (`G`/`X`) entry to the right of the selected one fails closed to the shared key `xff-invalid` and logs `client_ip_unexpected_chain` (at most 1/min, shapes only); a selected `C`/`P` entry is still used with a `client_ip_untrusted_selection` warning. Invalid values refuse to start
+- `FORWARDED_ALLOW_IPS` — (Docker/uvicorn) proxy IPs/CIDRs trusted for uvicorn's `X-Forwarded-*` rewrite of `request.client`/scheme (default `127.0.0.1`). `*` may stay on Render: `client_ip` does not rely on it when `TRUSTED_PROXY_HOPS` > 0
 - `DB_TIMEOUT_SECONDS` (10), `DB_STORAGE_TIMEOUT_SECONDS` (30), `THREADPOOL_SIZE` (40), `SCRAPER_MAX_CONCURRENCY` (1), `SCRAPER_TIMEOUT_SECONDS` (90), `LIST_IMPORT_MAX_ITEMS` (100)
 - `LOG_LEVEL`, `LOG_FORMAT` — structlog config (`INFO`/`json` defaults)
 - `FRONTEND_BASE_URL` — used for share/invite link generation (default: `https://shtabtravel.vercel.app`)
@@ -292,8 +293,8 @@ Pushing to `main` is a production release. Two platforms deploy from GitHub `Ser
 |---|---|---|
 | Platform | Render web service `TravelApp` (`srv-d6r5hl7gi27c73adefn0`, workspace `tea-d6r58u2a214c739onoig`, Oregon, starter, Docker) | Vercel project `shtab_travel` (team `sereas-projects`, root `frontend/`, Node 24.x, functions `iad1`) |
 | URL | https://travelapp-xgvf.onrender.com | https://shtabtravel.vercel.app |
-| Trigger | push to `main`, **after GitHub checks pass** (`autoDeployTrigger=checksPass`) | every push; `main` = production, other branches = SSO-protected previews |
-| Skips | build filter: only `backend/**`, `Dockerfile`, `.dockerignore`, `requirements-prod.txt` (tests/docs/scripts ignored) | ignored build step: skips when nothing under `frontend/` changed since the last deployment |
+| Trigger | CI job `deploy-backend` calls the Render deploy hook with `ref=<sha>` after `lint`, `test`, `docker-image` pass on a push to `main` (Render auto-deploy is **off**; hook URL is secret `RENDER_DEPLOY_HOOK_URL` in the main-only `production-deploy` environment). Do not use Render's `checksPass`: it waits for every check on the commit, including the production check, which waits for the deploy (deadlock). | every push; `main` = production, other branches = SSO-protected previews |
+| Skips | `deploy-backend` deploys only if the push changed `backend/**` (minus tests/docs/scripts), `Dockerfile`, `.dockerignore` or `requirements-prod.txt` | ignored build step: skips when nothing under `frontend/` changed since the last deployment |
 | Gate | `/health` health check before traffic switches | Deployment Checks: production domain moves only after GitHub `frontend-lint`, `frontend-test`, `frontend-build` pass (API: `/v2/projects/shtab_travel/checks`) |
 
 **Access (the account owner is `sereas`):**
@@ -304,7 +305,7 @@ Pushing to `main` is a production release. Two platforms deploy from GitHub `Ser
 **Release procedure:**
 1. Pre-push hook green (add `RUN_E2E=1` with local backend + frontend running when a user flow changed).
 2. Apply any Supabase migration **before** pushing code that needs it (DB first, code second).
-3. Push `main`; watch `vercel ls shtab_travel --scope sereas-projects` and `render deploys list srv-d6r5hl7gi27c73adefn0 -o json`. Render waits for CI (~5 min) before building.
+3. Push `main`; watch `gh run list`, `vercel ls shtab_travel --scope sereas-projects` and `render deploys list srv-d6r5hl7gi27c73adefn0 -o json`. Render builds when CI's `deploy-backend` job calls the hook (~4 min after push). Manual deploy: `render deploys create <srv> --commit <full-sha>`.
 4. On failure read logs: `render logs --resources <srv> --type build --start <ISO> -o text`, `vercel inspect <url> --logs`.
 5. Verify: the "Production check" workflow does this automatically; by hand: `bash scripts/wait-for-release.sh <sha>` then `bash scripts/verify-production.sh <sha>`.
 6. Roll back if needed: Render `render deploys create <srv> --commit <good-sha>` / dashboard rollback; Vercel `vercel rollback`.

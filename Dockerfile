@@ -32,9 +32,8 @@ EXPOSE 8000
 
 # Render and similar hosts set PORT; default 8000 for local Docker.
 ENV PORT=8000
-# --proxy-headers makes uvicorn trust X-Forwarded-For/-Proto from the peers listed in
-# FORWARDED_ALLOW_IPS (comma-separated IPs/CIDRs, or "*"), so the rate limiter sees the real
-# client IP instead of the platform proxy's. The default (127.0.0.1) trusts nobody, i.e. the
-# headers are ignored until the deployment sets the variable to its proxy's address(es).
+# --proxy-headers lets uvicorn rewrite request.client/scheme from X-Forwarded-* sent by the
+# peers listed in FORWARDED_ALLOW_IPS (default 127.0.0.1 trusts nobody). The rate limiter does
+# not rely on that: it keys on TRUSTED_PROXY_HOPS (see backend/app/core/client_ip.py).
 # `exec` keeps uvicorn as PID 1 so SIGTERM reaches it for a graceful shutdown.
 CMD ["sh", "-c", "exec uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT} --no-access-log --proxy-headers --forwarded-allow-ips=${FORWARDED_ALLOW_IPS:-127.0.0.1}"]

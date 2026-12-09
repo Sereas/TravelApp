@@ -9,6 +9,8 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import Response
 
+from backend.app.core.client_ip import xff_chain
+
 logger: structlog.stdlib.BoundLogger = structlog.get_logger("http")
 
 # Route templates to log at DEBUG level (probes generate noise at INFO).
@@ -53,6 +55,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
         start = time.perf_counter()
         method = request.method
+        xff = xff_chain(request.headers)
 
         try:
             response = await call_next(request)
@@ -87,6 +90,8 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             path=path,
             status_code=status_code,
             duration_ms=duration_ms,
+            # Calibration for TRUSTED_PROXY_HOPS: per-entry class letters, never the values.
+            xff_chain=xff,
         )
 
         response.headers["X-Request-ID"] = request_id
