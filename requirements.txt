@@ -31,7 +31,7 @@ structlog>=25.5.0
 posthog==8.15.2
 
 # Rate limiting
-slowapi>=0.1.9
+slowapi>=0.1.10
 
 # Testing
 pytest>=9.0.2

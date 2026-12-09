@@ -11,7 +11,7 @@ python-dotenv>=1.2.1
 structlog>=25.5.0
 # Product analytics (PostHog Cloud EU); no-op without POSTHOG_API_KEY.
 posthog==8.15.2
-slowapi>=0.1.9
+slowapi>=0.1.10
 # Browser binaries: Docker runs `playwright install --with-deps chromium` (see Dockerfile).
 playwright==1.65.3  # pinned: a new driver can need new system libs (see Dockerfile)
 
