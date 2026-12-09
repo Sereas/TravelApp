@@ -909,9 +909,10 @@ export function useItineraryState({
       locationId: string,
       updater: (location: Location) => Partial<Location>
     ) => {
+      // While the trip's places are still loading `locations` is empty; the
+      // tree's own summary is then the source (updaters only use it to read).
       const source = locations.find((location) => location.id === locationId);
-      if (!source) return;
-      const patch = updater(source);
+      const fixedPatch = source ? updater(source) : null;
       setItinerary((prev) => {
         if (!prev) return prev;
         return {
@@ -926,7 +927,8 @@ export function useItineraryState({
                       ...optionLocation,
                       location: {
                         ...optionLocation.location,
-                        ...patch,
+                        ...(fixedPatch ??
+                          updater(optionLocation.location as Location)),
                       },
                     }
                   : optionLocation

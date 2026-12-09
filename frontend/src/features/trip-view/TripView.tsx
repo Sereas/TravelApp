@@ -39,6 +39,8 @@ import {
 import { SmartLocationInput } from "@/components/locations/SmartLocationInput";
 import { EditLocationRow } from "@/components/locations/EditLocationRow";
 import { PlacesSidebarMapTrigger } from "@/features/trip-view/PlacesSidebarMapTrigger";
+import { PlacesSkeleton } from "@/components/feedback/PlacesSkeleton";
+import { ErrorBanner } from "@/components/feedback/ErrorBanner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { track } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
@@ -79,6 +81,13 @@ export interface TripViewProps {
   trip: Trip;
   tripId: string;
   locations: Location[];
+  /**
+   * Progressive loading (authenticated page only). While true the Places area
+   * shows a skeleton instead of the grid/empty state; `locations` is `[]`.
+   */
+  placesLoading?: boolean;
+  /** When set the Places area shows this error with a retry action. */
+  placesError?: { message: string; onRetry: () => void } | null;
 
   // --- mode -----------------------------------------------------------------
   readOnly: boolean;
@@ -139,6 +148,8 @@ export function TripView({
   trip,
   tripId,
   locations,
+  placesLoading = false,
+  placesError = null,
   readOnly,
   canShare,
   userRole,
@@ -446,132 +457,145 @@ export function TripView({
         </div>
 
         <TabsContent value="locations" tabIndex={-1} className="mt-8">
-          <div
-            className={
-              locations.length > 0 ? "grid gap-6 lg:grid-cols-trip-places" : ""
-            }
-          >
-            {/* Left column */}
-            <div>
-              {/* Smart location input — edit only */}
-              {!isReadOnly && !addingLocation && locations.length > 0 && (
-                <SmartLocationInput
-                  tripId={tripId}
-                  onSubmit={onSmartInputSubmit ?? (() => {})}
-                  onImported={onRefreshData ?? (() => {})}
-                  existingLocations={locations}
-                  onGoogleResolved={onGoogleSuggestionResolved}
-                  onPickExisting={onPickExistingLocation}
-                />
-              )}
-
-              {/* Filter toolbar (includes schedule tabs as heading) */}
-              {locations.length > 0 && (
-                <LocationsFilterToolbar
-                  locations={locations}
-                  isReadOnly={isReadOnly}
-                  categoryFilter={categoryFilter}
-                  cityFilter={cityFilter}
-                  personFilter={personFilter}
-                  groupBy={groupBy}
-                  scheduleFilter={scheduleFilter}
-                  sortBy={sortBy}
-                  onCategoryChange={setCategoryFilter}
-                  onCityChange={setCityFilter}
-                  onPersonChange={setPersonFilter}
-                  onGroupByChange={setGroupBy}
-                  onScheduleFilterChange={setScheduleFilter}
-                  onSortChange={setSortBy}
-                  onMapOpen={() => setPlacesMapSheetOpen(true)}
-                  categoryOptions={categoryOptions}
-                  totalFiltered={filteredByNonSchedule.length}
-                  scheduledCount={scheduledCount}
-                  needsBookingCount={needsBookingCount}
-                />
-              )}
-
-              {!isReadOnly && addingLocation && onLocationAdded && (
-                <AddLocationForm
-                  tripId={tripId}
-                  existingLocations={locations}
-                  availableDays={availableDays}
-                  initialGoogleLink={
-                    addingLocation.mode === "prefilled"
-                      ? addingLocation.googleLink
-                      : undefined
-                  }
-                  initialName={
-                    addingLocation.mode === "prefilled"
-                      ? addingLocation.name
-                      : undefined
-                  }
-                  initialPrefill={
-                    addingLocation.mode === "prefilled-from-typeahead"
-                      ? addingLocation.prefill
-                      : undefined
-                  }
-                  linkEntryMode={addingLocation.mode === "link-entry"}
-                  onAdded={onLocationAdded}
-                  onCancel={onCancelAddingLocation ?? (() => {})}
-                />
-              )}
-
-              {!isReadOnly && editingLocation && onLocationUpdated && (
-                <EditLocationRow
-                  tripId={tripId}
-                  location={editingLocation}
-                  onUpdated={onLocationUpdated}
-                  onCancel={onCancelEditingLocation ?? (() => {})}
-                />
-              )}
-
-              {locations.length === 0 && !addingLocation ? (
-                isReadOnly ? (
-                  <p className="py-4 text-sm text-muted-foreground">
-                    No locations added to this trip yet.
-                  </p>
-                ) : (
-                  <EmptyLocationsCTA
+          {placesLoading ? (
+            <PlacesSkeleton withSearch={!isReadOnly} />
+          ) : placesError ? (
+            <ErrorBanner
+              message={placesError.message}
+              onRetry={placesError.onRetry}
+            />
+          ) : (
+            <div
+              className={
+                locations.length > 0
+                  ? "grid gap-6 lg:grid-cols-trip-places"
+                  : ""
+              }
+            >
+              {/* Left column */}
+              <div>
+                {/* Smart location input — edit only */}
+                {!isReadOnly && !addingLocation && locations.length > 0 && (
+                  <SmartLocationInput
                     tripId={tripId}
-                    onStartAddingLocation={onStartAddingLocation}
-                    onRefreshData={onRefreshData}
+                    onSubmit={onSmartInputSubmit ?? (() => {})}
+                    onImported={onRefreshData ?? (() => {})}
+                    existingLocations={locations}
+                    onGoogleResolved={onGoogleSuggestionResolved}
+                    onPickExisting={onPickExistingLocation}
                   />
-                )
-              ) : (
-                <LocationsGrid
-                  filteredLocations={filteredLocations}
-                  groupBy={groupBy}
-                  groupedLocations={groupedLocations}
-                  scheduleFilter={scheduleFilter}
-                  categoryFilter={categoryFilter}
-                  cityFilter={cityFilter}
-                  personFilter={personFilter}
-                  renderLocationCard={renderLocationCard}
-                />
+                )}
+
+                {/* Filter toolbar (includes schedule tabs as heading) */}
+                {locations.length > 0 && (
+                  <LocationsFilterToolbar
+                    locations={locations}
+                    isReadOnly={isReadOnly}
+                    categoryFilter={categoryFilter}
+                    cityFilter={cityFilter}
+                    personFilter={personFilter}
+                    groupBy={groupBy}
+                    scheduleFilter={scheduleFilter}
+                    sortBy={sortBy}
+                    onCategoryChange={setCategoryFilter}
+                    onCityChange={setCityFilter}
+                    onPersonChange={setPersonFilter}
+                    onGroupByChange={setGroupBy}
+                    onScheduleFilterChange={setScheduleFilter}
+                    onSortChange={setSortBy}
+                    onMapOpen={() => setPlacesMapSheetOpen(true)}
+                    categoryOptions={categoryOptions}
+                    totalFiltered={filteredByNonSchedule.length}
+                    scheduledCount={scheduledCount}
+                    needsBookingCount={needsBookingCount}
+                  />
+                )}
+
+                {!isReadOnly && addingLocation && onLocationAdded && (
+                  <AddLocationForm
+                    tripId={tripId}
+                    existingLocations={locations}
+                    availableDays={availableDays}
+                    initialGoogleLink={
+                      addingLocation.mode === "prefilled"
+                        ? addingLocation.googleLink
+                        : undefined
+                    }
+                    initialName={
+                      addingLocation.mode === "prefilled"
+                        ? addingLocation.name
+                        : undefined
+                    }
+                    initialPrefill={
+                      addingLocation.mode === "prefilled-from-typeahead"
+                        ? addingLocation.prefill
+                        : undefined
+                    }
+                    linkEntryMode={addingLocation.mode === "link-entry"}
+                    onAdded={onLocationAdded}
+                    onCancel={onCancelAddingLocation ?? (() => {})}
+                  />
+                )}
+
+                {!isReadOnly && editingLocation && onLocationUpdated && (
+                  <EditLocationRow
+                    tripId={tripId}
+                    location={editingLocation}
+                    onUpdated={onLocationUpdated}
+                    onCancel={onCancelEditingLocation ?? (() => {})}
+                  />
+                )}
+
+                {locations.length === 0 && !addingLocation ? (
+                  isReadOnly ? (
+                    <p className="py-4 text-sm text-muted-foreground">
+                      No locations added to this trip yet.
+                    </p>
+                  ) : (
+                    <EmptyLocationsCTA
+                      tripId={tripId}
+                      onStartAddingLocation={onStartAddingLocation}
+                      onRefreshData={onRefreshData}
+                    />
+                  )
+                ) : (
+                  <LocationsGrid
+                    filteredLocations={filteredLocations}
+                    groupBy={groupBy}
+                    groupedLocations={groupedLocations}
+                    scheduleFilter={scheduleFilter}
+                    categoryFilter={categoryFilter}
+                    cityFilter={cityFilter}
+                    personFilter={personFilter}
+                    renderLocationCard={renderLocationCard}
+                  />
+                )}
+              </div>
+
+              {/* Right column — Map sidebar */}
+              {locations.length > 0 && (
+                <div className="lg:sticky lg:top-[6.75rem] lg:max-h-[calc(100vh-8rem)] lg:flex lg:flex-col lg:overflow-hidden lg:pb-2">
+                  <div className="min-h-0 lg:flex-1">
+                    <PlacesSidebarMapTrigger
+                      locations={filteredLocations}
+                      focusLocationId={focusedLocation?.id ?? null}
+                      focusSeq={focusedLocation?.seq ?? 0}
+                      onPinClick={onMapPinClick}
+                      onLocationNoteSave={
+                        isReadOnly ? undefined : onMapNoteSave
+                      }
+                      onLocationDelete={isReadOnly ? undefined : onMapDelete}
+                      readOnly={isReadOnly}
+                      open={placesMapSheetOpen}
+                      onOpenChange={setPlacesMapSheetOpen}
+                      renderMobileButton={false}
+                      highlightedLocationId={cardHoveredLocationId}
+                    />
+                  </div>
+                </div>
               )}
             </div>
-
-            {/* Right column — Map sidebar */}
-            {locations.length > 0 && (
-              <div className="lg:sticky lg:top-[6.75rem] lg:max-h-[calc(100vh-8rem)] lg:flex lg:flex-col lg:overflow-hidden lg:pb-2">
-                <div className="min-h-0 lg:flex-1">
-                  <PlacesSidebarMapTrigger
-                    locations={filteredLocations}
-                    focusLocationId={focusedLocation?.id ?? null}
-                    focusSeq={focusedLocation?.seq ?? 0}
-                    onPinClick={onMapPinClick}
-                    onLocationNoteSave={isReadOnly ? undefined : onMapNoteSave}
-                    onLocationDelete={isReadOnly ? undefined : onMapDelete}
-                    readOnly={isReadOnly}
-                    open={placesMapSheetOpen}
-                    onOpenChange={setPlacesMapSheetOpen}
-                    renderMobileButton={false}
-                    highlightedLocationId={cardHoveredLocationId}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
+          )}
         </TabsContent>
 
         <TabsContent value="itinerary" tabIndex={-1} className="mt-6">
@@ -579,6 +603,7 @@ export function TripView({
             trip={trip}
             tripId={tripId}
             locations={locations}
+            placesLoading={placesLoading || !!placesError}
             itineraryState={itineraryState}
             itineraryMutations={isReadOnly ? undefined : itineraryMutations}
             onLocationCreated={handleItineraryLocationCreated}

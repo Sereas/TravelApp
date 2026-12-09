@@ -114,6 +114,21 @@ function findBookingSummary(
   return undefined;
 }
 
+/** `requires_booking` currently embedded for a location in the tree. */
+function findRequiresBooking(
+  itinerary: ItineraryResponse | null,
+  locationId: string
+): string | null | undefined {
+  for (const day of itinerary?.days ?? []) {
+    for (const option of day.options) {
+      for (const ol of option.locations) {
+        if (ol.location_id === locationId) return ol.location.requires_booking;
+      }
+    }
+  }
+  return undefined;
+}
+
 export default function TripDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -121,7 +136,29 @@ export default function TripDetailPage() {
 
   const [trip, setTrip] = useState<Trip | null>(null);
   const [locations, setLocations] = useState<Location[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Per-resource loading: the trip gates the page shell; locations only gate
+  // the Places area; members never gate anything (they fall back to `[]`).
+  const [locationsStatus, setLocationsStatus] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [locationsError, setLocationsError] = useState<string | null>(null);
+  // Mirrors of state for async callbacks (closures would see stale values).
+  const locationsStatusRef = useRef<"loading" | "ready" | "error">("loading");
+  // A location write happened while the initial GET was in flight: that
+  // response may predate it, so it is discarded in favour of one fresh GET.
+  const locationsDirtyRef = useRef(false);
+  function updateLocationsStatus(next: "loading" | "ready" | "error") {
+    locationsStatusRef.current = next;
+    setLocationsStatus(next);
+  }
+  /** Every handler-driven change to `locations` goes through here. */
+  function patchLocations(updater: (prev: Location[]) => Location[]) {
+    if (locationsStatusRef.current === "loading") {
+      locationsDirtyRef.current = true;
+    }
+    setLocations(updater);
+  }
+  // Page-level error: only the TRIP failing (404 or other) lands here.
   const [error, setError] = useState<string | null>(null);
   const [tripMembers, setTripMembers] = useState<TripMember[]>([]);
 
@@ -166,43 +203,107 @@ export default function TripDetailPage() {
     syncLocationSummary,
   } = itineraryState;
 
-  // `usePrefetch` is true only for the initial load: the requests started at
-  // the trip-card click are consumed once; every refetch hits the API.
-  async function loadData(usePrefetch: boolean) {
-    setError(null);
-    setLoading(true);
-    try {
-      const pre = <K extends "trip" | "locations" | "members">(key: K) =>
-        usePrefetch ? takePrefetched(tripId, key) : undefined;
-      const [tripData, locationsData, membersData] = await Promise.all([
-        pre("trip") ?? api.trips.get(tripId),
-        pre("locations") ?? api.locations.list(tripId),
-        (pre("members") ?? api.members.listMembers(tripId)).catch(
-          () => [] as TripMember[]
-        ),
-      ]);
-      setTrip(tripData);
-      setLocations(locationsData);
-      setTripMembers(membersData);
-    } catch (err) {
-      if (
-        err instanceof Error &&
-        "status" in err &&
-        (err as { status?: number }).status === 404
-      ) {
-        setError("Trip not found");
-      } else {
-        setError(err instanceof Error ? err.message : "Failed to load trip");
+  // Guards against out-of-order responses: only the latest request per
+  // resource may write state (a retry or a newer load supersedes older ones).
+  const requestSeq = useRef({ trip: 0, locations: 0, members: 0 });
+
+  /** Sets the trip, or surfaces the page-level error (unless `silent`). */
+  function loadTrip(source: Promise<Trip>, silent: boolean) {
+    const seq = ++requestSeq.current.trip;
+    return source.then(
+      (data) => {
+        if (!mountedRef.current || seq !== requestSeq.current.trip) return;
+        setTrip(data);
+      },
+      (err: unknown) => {
+        if (!mountedRef.current || seq !== requestSeq.current.trip) return;
+        // A background refresh must never blank the header.
+        if (silent) return;
+        if (
+          err instanceof Error &&
+          "status" in err &&
+          (err as { status?: number }).status === 404
+        ) {
+          setError("Trip not found");
+        } else {
+          setError(err instanceof Error ? err.message : "Failed to load trip");
+        }
       }
-    } finally {
-      setLoading(false);
-    }
+    );
   }
 
-  const fetchData = () => loadData(false);
+  /** `silent`: keep the current places on screen if the refetch fails. */
+  function loadLocations(source: Promise<Location[]>, silent: boolean) {
+    const seq = ++requestSeq.current.locations;
+    return source.then(
+      (data) => {
+        if (!mountedRef.current || seq !== requestSeq.current.locations) return;
+        if (locationsDirtyRef.current) {
+          locationsDirtyRef.current = false;
+          void loadLocations(api.locations.list(tripId), silent);
+          return;
+        }
+        setLocations(data);
+        setLocationsError(null);
+        updateLocationsStatus("ready");
+      },
+      (err: unknown) => {
+        if (!mountedRef.current || seq !== requestSeq.current.locations) return;
+        const message = errorMessage(err, "Failed to load places");
+        // Only a loaded grid can stay on screen; otherwise show the error.
+        if (silent && locationsStatusRef.current === "ready") {
+          setNotice({ lead: "Places not refreshed.", message });
+          return;
+        }
+        setLocationsError(message);
+        updateLocationsStatus("error");
+      }
+    );
+  }
+
+  function loadMembers(source: Promise<TripMember[]>) {
+    const seq = ++requestSeq.current.members;
+    return source.then(
+      (data) => {
+        if (!mountedRef.current || seq !== requestSeq.current.members) return;
+        setTripMembers(data);
+      },
+      () => {
+        /* members are best-effort: consumers keep receiving [] */
+      }
+    );
+  }
+
+  // `initial` consumes the requests started at the trip-card click, once;
+  // every other mode hits the API. `refresh` (e.g. after a list import)
+  // reloads everything in place without blanking the header or the places.
+  function loadData(mode: "initial" | "retry" | "refresh") {
+    const silent = mode === "refresh";
+    const pre = <K extends "trip" | "locations" | "members">(key: K) =>
+      mode === "initial" ? takePrefetched(tripId, key) : undefined;
+    if (!silent) {
+      setError(null);
+      setLocationsError(null);
+      updateLocationsStatus("loading");
+    }
+    void loadTrip(pre("trip") ?? api.trips.get(tripId), silent);
+    void loadLocations(pre("locations") ?? api.locations.list(tripId), silent);
+    void loadMembers(pre("members") ?? api.members.listMembers(tripId));
+  }
+
+  const fetchData = () => loadData("retry");
+  const refreshData = () => loadData("refresh");
+
+  /** Places-area retry: refetches only the locations. */
+  function retryLocations() {
+    setLocationsError(null);
+    updateLocationsStatus("loading");
+    void loadLocations(api.locations.list(tripId), false);
+  }
 
   useEffect(() => {
-    void loadData(true);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- kicks off the initial fetch; state is set when the requests resolve
+    loadData("initial");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripId]);
 
@@ -219,32 +320,34 @@ export default function TripDetailPage() {
     };
   }, [tripId]);
 
-  const tripReady = !loading && !error && trip != null;
+  // The header is on screen as soon as the trip is; the places grid only
+  // once locations are. They diverge when locations are the slower request.
+  const tripReady = !error && trip != null;
+  const locationsReady = locationsStatus === "ready";
   useEffect(() => {
     if (!openTimer || !tripReady) return;
-    afterPaint(() => {
-      openTimer.mark("title_visible");
-      // Coincides with title_visible while one spinner gates both; will diverge once progressive rendering lands.
-      openTimer.mark("places_usable");
-    });
+    afterPaint(() => openTimer.mark("title_visible"));
   }, [openTimer, tripReady]);
+  useEffect(() => {
+    if (!openTimer || !tripReady || !locationsReady) return;
+    afterPaint(() => openTimer.mark("places_usable"));
+  }, [openTimer, tripReady, locationsReady]);
 
   const itineraryLoaded = itinerary != null;
   const placeCount = locations.length;
   const dayCount = itinerary?.days.length ?? 0;
   useEffect(() => {
-    if (!openTimer || !tripReady || !itineraryLoaded) return;
+    if (!openTimer || !tripReady || !locationsReady || !itineraryLoaded) return;
     openTimer.finish({ place_count: placeCount, day_count: dayCount });
     afterPaint(() => openTimer.mark("itinerary_ready"));
-  }, [openTimer, tripReady, itineraryLoaded, placeCount, dayCount]);
-
-  if (loading) {
-    return (
-      <div className="flex justify-center py-12">
-        <LoadingSpinner size="lg" />
-      </div>
-    );
-  }
+  }, [
+    openTimer,
+    tripReady,
+    locationsReady,
+    itineraryLoaded,
+    placeCount,
+    dayCount,
+  ]);
 
   if (error) {
     return (
@@ -262,7 +365,14 @@ export default function TripDetailPage() {
     );
   }
 
-  if (!trip) return null;
+  // Shell not available until the trip resolves.
+  if (!trip) {
+    return (
+      <div className="flex justify-center py-12">
+        <LoadingSpinner size="lg" />
+      </div>
+    );
+  }
 
   // -------------------------------------------------------------------------
   // Mutation handlers
@@ -438,7 +548,7 @@ export default function TripDetailPage() {
       cropData
     );
     track("location_photo_uploaded");
-    setLocations((prev) =>
+    patchLocations((prev) =>
       prev.map((loc) => (loc.id === locationId ? updated : loc))
     );
     syncLocationSummary(locationId, () => ({
@@ -449,7 +559,7 @@ export default function TripDetailPage() {
 
   async function handlePhotoReset(locationId: string) {
     await api.locations.deletePhoto(tripId, locationId);
-    setLocations((prev) =>
+    patchLocations((prev) =>
       prev.map((loc) =>
         loc.id === locationId
           ? { ...loc, user_image_url: null, user_image_crop: null }
@@ -495,7 +605,7 @@ export default function TripDetailPage() {
     location: Location,
     scheduleDayId?: string | null
   ) {
-    setLocations((prev) => [...prev, location]);
+    patchLocations((prev) => [...prev, location]);
     setAddingLocation(null);
     if (scheduleDayId) {
       handleScheduleLocationToDay(location.id, scheduleDayId);
@@ -511,7 +621,7 @@ export default function TripDetailPage() {
             if (!mountedRef.current) return;
             const refreshed = fresh.find((l) => l.id === locId);
             if (refreshed?.image_url) {
-              setLocations((prev) =>
+              patchLocations((prev) =>
                 prev.map((l) =>
                   l.id === locId ? { ...l, image_url: refreshed.image_url } : l
                 )
@@ -530,7 +640,7 @@ export default function TripDetailPage() {
   }
 
   function handleLocationUpdated(updated: Location) {
-    setLocations((prev) =>
+    patchLocations((prev) =>
       prev.map((loc) => (loc.id === updated.id ? updated : loc))
     );
     setEditingLocationId(null);
@@ -542,7 +652,7 @@ export default function TripDetailPage() {
     try {
       await api.locations.delete(tripId, locationId);
       track("location_deleted");
-      setLocations((prev) => prev.filter((loc) => loc.id !== locationId));
+      patchLocations((prev) => prev.filter((loc) => loc.id !== locationId));
       fetchItinerary(); // Itinerary embeds LocationSummary; refetch so removed location is updated.
     } catch (err) {
       // Keep the trip on screen; surface the failure in place.
@@ -561,7 +671,7 @@ export default function TripDetailPage() {
     const updated = await api.locations.update(tripId, locationId, {
       note: nextNote,
     });
-    setLocations((prev) =>
+    patchLocations((prev) =>
       prev.map((loc) => (loc.id === locationId ? updated : loc))
     );
     syncLocationSummary(locationId, () => ({ note: updated.note }));
@@ -575,7 +685,7 @@ export default function TripDetailPage() {
   async function handleMapDelete(locationId: string) {
     await api.locations.delete(tripId, locationId);
     track("location_deleted");
-    setLocations((prev) => prev.filter((loc) => loc.id !== locationId));
+    patchLocations((prev) => prev.filter((loc) => loc.id !== locationId));
     // Fire-and-forget refresh: the delete already succeeded, so a failure
     // in the itinerary refetch shouldn't surface as an unhandled rejection.
     fetchItinerary().catch(() => {
@@ -588,8 +698,12 @@ export default function TripDetailPage() {
   // Badge cycle: no → yes (creates booking "pending"), yes → yes_done
   // (updates to "confirmed"), yes_done → no (deletes booking).
   async function handleBookingToggle(locationId: string, newStatus: string) {
+    // While places load `locations` is empty: fall back to the tree summary.
     const prev = locations.find((l) => l.id === locationId);
-    const previousStatus = prev?.requires_booking ?? "no";
+    const previousStatus =
+      (prev
+        ? prev.requires_booking
+        : findRequiresBooking(itinerary, locationId)) ?? "no";
     const previousBooking = findBookingSummary(itinerary, locationId);
     // Optimistic update — badge switches instantly
     syncLocationSummary(locationId, () => ({ requires_booking: newStatus }));
@@ -650,7 +764,7 @@ export default function TripDetailPage() {
         }));
       }
       // Update the locations array for the Places tab badge
-      setLocations((locs) =>
+      patchLocations((locs) =>
         locs.map((loc) =>
           loc.id === locationId ? { ...loc, requires_booking: newStatus } : loc
         )
@@ -696,7 +810,7 @@ export default function TripDetailPage() {
       },
     }));
     // Also update the locations array (for the Places tab badge)
-    setLocations((locs) =>
+    patchLocations((locs) =>
       locs.map((loc) =>
         loc.id === locationId
           ? {
@@ -754,6 +868,15 @@ export default function TripDetailPage() {
         trip={trip}
         tripId={tripId}
         locations={locations}
+        placesLoading={locationsStatus === "loading"}
+        placesError={
+          locationsStatus === "error"
+            ? {
+                message: locationsError ?? "Failed to load places",
+                onRetry: retryLocations,
+              }
+            : null
+        }
         readOnly={false}
         canShare={trip.role !== "editor"}
         userRole={trip.role}
@@ -782,7 +905,7 @@ export default function TripDetailPage() {
         onStartEditingLocation={setEditingLocationId}
         onCancelEditingLocation={() => setEditingLocationId(null)}
         onLocationUpdated={handleLocationUpdated}
-        onRefreshData={fetchData}
+        onRefreshData={refreshData}
         onPhotoUpload={handlePhotoUpload}
         onPhotoReset={handlePhotoReset}
         onMapPinClick={handlePinClick}

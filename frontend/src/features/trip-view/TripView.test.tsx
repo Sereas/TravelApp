@@ -74,13 +74,16 @@ vi.mock("@/components/itinerary/ItineraryTab", () => ({
   ItineraryTab: ({
     trip,
     itineraryMutations,
+    placesLoading,
   }: {
     trip: { name: string };
     itineraryMutations?: object;
+    placesLoading?: boolean;
   }) => (
     <div
       data-testid="itinerary-tab-mock"
       data-has-mutations={String(!!itineraryMutations)}
+      data-places-loading={String(!!placesLoading)}
     >
       ItineraryTab({trip.name})
     </div>
@@ -499,6 +502,80 @@ describe("TripView — mode parity (same trip, same locations)", () => {
 // ===========================================================================
 // EDGE CASES
 // ===========================================================================
+
+describe("TripView — progressive places loading", () => {
+  it("shows the Places skeleton (and no grid) while places load", () => {
+    renderTripView({ locations: emptyLocations, placesLoading: true });
+    expect(
+      screen.getByRole("status", { name: "Loading places" })
+    ).toBeInTheDocument();
+    // Neither the empty-state CTA nor the toolbar flashes in meanwhile.
+    expect(
+      screen.queryByRole("heading", { name: /paste a link/i })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /all/i })).toBeNull();
+  });
+
+  it("reserves the search bar in the skeleton only in edit mode", () => {
+    const { unmount } = renderTripView({
+      locations: emptyLocations,
+      placesLoading: true,
+    });
+    expect(screen.getByTestId("places-skeleton-search")).toBeInTheDocument();
+    unmount();
+    renderTripView({
+      locations: emptyLocations,
+      placesLoading: true,
+      readOnly: true,
+      canShare: false,
+    });
+    expect(screen.queryByTestId("places-skeleton-search")).toBeNull();
+  });
+
+  it("shows the places error with a working retry", async () => {
+    const onRetry = vi.fn();
+    renderTripView({
+      locations: emptyLocations,
+      placesError: { message: "Failed to load places", onRetry },
+    });
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Failed to load places");
+    await userEvent.click(
+      within(alert).getByRole("button", { name: /try again/i })
+    );
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the Itinerary tab that places are still loading", async () => {
+    renderTripView({ locations: emptyLocations, placesLoading: true });
+    await userEvent.click(screen.getByRole("tab", { name: /itinerary/i }));
+    expect(screen.getByTestId("itinerary-tab-mock")).toHaveAttribute(
+      "data-places-loading",
+      "true"
+    );
+  });
+
+  it("keeps Itinerary 'Add locations' unavailable when places failed to load", async () => {
+    renderTripView({
+      locations: emptyLocations,
+      placesError: { message: "Failed to load places", onRetry: vi.fn() },
+    });
+    await userEvent.click(screen.getByRole("tab", { name: /itinerary/i }));
+    expect(screen.getByTestId("itinerary-tab-mock")).toHaveAttribute(
+      "data-places-loading",
+      "true"
+    );
+  });
+
+  it("tells the Itinerary tab once places have arrived", async () => {
+    renderTripView();
+    await userEvent.click(screen.getByRole("tab", { name: /itinerary/i }));
+    expect(screen.getByTestId("itinerary-tab-mock")).toHaveAttribute(
+      "data-places-loading",
+      "false"
+    );
+  });
+});
 
 describe("TripView — edge cases", () => {
   it("renders without crashing when trip has no dates (null start/end)", () => {

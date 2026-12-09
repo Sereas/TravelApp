@@ -184,6 +184,49 @@ describe("ItineraryDayCard — optional handler props contract", () => {
     ).toBeInTheDocument();
   });
 
+  it("disables 'Add locations' with a 'Loading places…' hint while trip places load", () => {
+    renderCard(
+      makeMinimalProps({ onAddLocations: vi.fn(), tripLocationsLoading: true }),
+      { readOnly: false }
+    );
+    const button = screen.getByRole("button", { name: /add locations/i });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription("Loading places…");
+    // The picker is not mounted, so it can never open with an empty list.
+    expect(
+      screen.queryByTestId("add-locs-dialog-mock")
+    ).not.toBeInTheDocument();
+  });
+
+  it("enables 'Add locations' and drops the hint once places have loaded", () => {
+    const props = makeMinimalProps({
+      onAddLocations: vi.fn(),
+      tripLocationsLoading: true,
+    });
+    const { rerender } = renderCard(props, { readOnly: false });
+    rerender(
+      <ReadOnlyProvider value={false}>
+        <ItineraryDayCard {...props} tripLocationsLoading={false} />
+      </ReadOnlyProvider>
+    );
+    expect(
+      screen.getByRole("button", { name: /add locations/i })
+    ).toBeEnabled();
+    expect(screen.getByTestId("add-locs-dialog-mock")).toBeInTheDocument();
+    expect(screen.queryByText("Loading places…")).not.toBeInTheDocument();
+  });
+
+  it("shows no loading hint in read-only mode", () => {
+    renderCard(
+      makeMinimalProps({ onAddLocations: vi.fn(), tripLocationsLoading: true }),
+      { readOnly: true }
+    );
+    expect(screen.queryByText("Loading places…")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /add locations/i })
+    ).not.toBeInTheDocument();
+  });
+
   it("renders the plan switcher trigger when onCreateAlternative IS provided and not readOnly", () => {
     renderCard(makeMinimalProps({ onCreateAlternative: vi.fn() }), {
       readOnly: false,

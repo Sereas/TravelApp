@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   api,
   type ItineraryDay,
@@ -34,11 +41,20 @@ import { Plus } from "lucide-react";
 import { ROUTE_COLORS } from "@/components/itinerary/itinerary-route-constants";
 export { ROUTE_COLORS };
 
+const ADD_LOCATIONS_BUTTON_CLASS =
+  "inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground shadow-sm transition-[background-color,box-shadow,transform,opacity] duration-200 enabled:hover:bg-primary-strong enabled:hover:shadow enabled:active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none";
+
 export interface ItineraryDayCardProps {
   day: ItineraryDay;
   tripId: string;
   currentOption: ItineraryOption | undefined;
   tripLocations: Location[];
+  /**
+   * The trip's places are still loading. The "Add locations" picker is
+   * disabled meanwhile so it never opens empty (and can't create a duplicate
+   * of a place it doesn't know about yet).
+   */
+  tripLocationsLoading?: boolean;
   createOptionLoading: boolean;
   tripStartDate: string | null;
   tripEndDate: string | null;
@@ -140,6 +156,7 @@ export function ItineraryDayCard({
   tripId,
   currentOption,
   tripLocations,
+  tripLocationsLoading = false,
   createOptionLoading,
   tripStartDate,
   tripEndDate,
@@ -167,6 +184,7 @@ export function ItineraryDayCard({
   tripMembers,
 }: ItineraryDayCardProps) {
   const readOnly = useReadOnly();
+  const placesLoadingHintId = useId();
 
   // Stable no-op fallbacks for missing mutation handlers. Descendant
   // components (`ItineraryDayHeader`, `ItineraryDayTimeline`,
@@ -464,13 +482,32 @@ export function ItineraryDayCard({
         <CardContent className="pt-0">
           {currentOption && (
             <div key={currentOption.id} className="animate-page-flip">
-              {!readOnly && onAddLocations && (
+              {!readOnly && onAddLocations && tripLocationsLoading && (
+                <div className="mb-5 mt-3">
+                  <button
+                    type="button"
+                    disabled
+                    aria-describedby={placesLoadingHintId}
+                    className={ADD_LOCATIONS_BUTTON_CLASS}
+                  >
+                    <Plus size={13} strokeWidth={2.5} />
+                    Add locations
+                  </button>
+                  <span
+                    id={placesLoadingHintId}
+                    className="ml-2.5 text-xs text-muted-foreground"
+                  >
+                    Loading places…
+                  </span>
+                </div>
+              )}
+              {!readOnly && onAddLocations && !tripLocationsLoading && (
                 <div className="mb-5 mt-3">
                   <AddLocationsToOptionDialog
                     trigger={
                       <button
                         type="button"
-                        className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow active:scale-[0.97]"
+                        className={ADD_LOCATIONS_BUTTON_CLASS}
                       >
                         <Plus size={13} strokeWidth={2.5} />
                         Add locations

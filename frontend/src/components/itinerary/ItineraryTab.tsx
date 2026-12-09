@@ -372,6 +372,8 @@ interface ItineraryTabProps {
   trip: Trip;
   tripId: string;
   locations: Location[];
+  /** The trip's places are still loading (`locations` is `[]` meanwhile). */
+  placesLoading?: boolean;
   itineraryState: ReadOnlyItineraryState;
   /**
    * Mutation handlers. Omit in read-only mode (shared trip view). When
@@ -391,6 +393,7 @@ export function ItineraryTab({
   trip,
   tripId,
   locations,
+  placesLoading = false,
   itineraryState,
   itineraryMutations,
   onLocationCreated,
@@ -647,6 +650,7 @@ export function ItineraryTab({
                         tripId={tripId}
                         currentOption={currentOption}
                         tripLocations={locations}
+                        tripLocationsLoading={placesLoading}
                         createOptionLoading={createOptionLoading === day.id}
                         tripStartDate={trip.start_date}
                         tripEndDate={trip.end_date}

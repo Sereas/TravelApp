@@ -222,6 +222,37 @@ describe("ItineraryTab — props-split contract", () => {
   });
 });
 
+describe("ItineraryTab — places still loading", () => {
+  it("passes placesLoading down so day cards disable 'Add locations'", () => {
+    renderItineraryTab(
+      {
+        locations: [],
+        placesLoading: true,
+        itineraryMutations: makeItineraryMutations(),
+      },
+      { readOnly: false }
+    );
+    expect(screen.getAllByText("Loading places…").length).toBeGreaterThan(0);
+    for (const btn of screen.getAllByRole("button", {
+      name: /add locations/i,
+    })) {
+      expect(btn).toBeDisabled();
+    }
+    expect(screen.queryByTestId("add-locs-dialog-mock")).toBeNull();
+  });
+
+  it("mounts the picker normally when places are loaded", () => {
+    renderItineraryTab(
+      { itineraryMutations: makeItineraryMutations() },
+      { readOnly: false }
+    );
+    expect(screen.queryByText("Loading places…")).toBeNull();
+    expect(
+      screen.getAllByTestId("add-locs-dialog-mock").length
+    ).toBeGreaterThan(0);
+  });
+});
+
 describe("ItineraryTab — action error banner (U2)", () => {
   function withError(extra: Record<string, unknown>) {
     return {
