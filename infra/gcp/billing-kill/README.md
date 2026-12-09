@@ -15,7 +15,7 @@ the Google bill at $0 and stop it at $5 at worst:
 | Google quota (per day) | Value | Monthly free usage it protects |
 |---|---|---|
 | `AutocompletePlacesRequestPerDayPerProject` | 300 | Autocomplete 10,000 |
-| `GetPlaceRequestPerDayPerProject` | 35 | Place Details Pro 5,000 (Enterprise 1,000) |
+| `GetPlaceRequestPerDayPerProject` | 150 | Place Details Pro 5,000; app splits it as list import 120 + resolve 15 + preview 10, so the autocomplete-session lookups (possibly billed as Enterprise, 1,000 free) stay under 1,000/month |
 | `SearchTextRequestPerDayPerProject` | 200 | Text Search IDs only: unlimited |
 | `SearchNearbyRequestPerDayPerProject` | 50 | Nearby Search Pro 5,000 |
 | `GetPhotoMediaRequestPerDayPerProject` | 30 | Place Photos 1,000 |
