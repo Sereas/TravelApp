@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
@@ -18,6 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.app.clients.google_list_scraper import GoogleListScraper
 from backend.app.clients.google_places import GoogleListParseError
+from backend.app.core import analytics
 from backend.app.core.db_errors import error_log_fields
 from backend.app.routers.locations_google import (
     _resolve_city,
@@ -223,6 +225,7 @@ async def import_google_list_iter(
     refused, enrichment stops, the places already resolved are still saved and
     the final :class:`ImportComplete` carries ``quota_exhausted=True``.
     """
+    started = time.perf_counter()
     yield ScrapingStarted()
 
     # Phase 1: Scraping
@@ -405,6 +408,18 @@ async def import_google_list_iter(
         trip_id=trip_id,
         inserted=len(inserted_locs),
         skipped=len(skipped_names),
+    )
+    analytics.capture_event(
+        "list_import_finished",
+        user_id,
+        {
+            "trip_id": trip_id,
+            "scraped_count": total,
+            "imported_count": len(inserted_locs),
+            "skipped_count": len(skipped_names),
+            "quota_exhausted": quota_exhausted,
+            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+        },
     )
     yield ImportComplete(
         inserted=inserted_locs, skipped=skipped_names, quota_exhausted=quota_exhausted

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ErrorBanner } from "@/components/feedback/ErrorBanner";
 import { createBrowserClient } from "@/lib/supabase";
+import { track } from "@/lib/analytics";
 
 const MIN_PASSWORD_LENGTH = 6;
 
@@ -91,6 +92,7 @@ export default function UpdatePasswordPage() {
       return;
     }
 
+    track("password_updated");
     setSuccess(true);
     setTimeout(() => {
       router.push("/login?message=password_updated");

@@ -195,7 +195,7 @@ async def preview_location_from_google_link(
        bump quota, write result to cache in the background.
     """
     settings = get_settings()
-    ensure_google_allowed(settings, "preview")
+    ensure_google_allowed(settings, "preview", user_id)
 
     google_link = (body.google_link or "").strip()
     if not google_link:
@@ -305,7 +305,7 @@ async def autocomplete_locations(
     cost exposure.
     """
     settings = get_settings()
-    ensure_google_allowed(settings, "autocomplete")
+    ensure_google_allowed(settings, "autocomplete", user_id)
 
     location_bias_tuple: tuple[float, float, float] | None = None
     if body.location_bias:
@@ -390,7 +390,7 @@ async def resolve_place(
     savings is still $14.17/1k.
     """
     settings = get_settings()
-    ensure_google_allowed(settings, "resolve")
+    ensure_google_allowed(settings, "resolve", user_id)
 
     # --- Cache check (before quota bump) ---
     cached = await run_in_threadpool(lookup_cached_place, supabase, body.place_id)

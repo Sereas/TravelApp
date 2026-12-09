@@ -9,6 +9,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { createBrowserClient } from "@/lib/supabase";
+import { resetUser } from "@/lib/analytics";
 import type { User } from "@supabase/supabase-js";
 
 export function UserNav() {
@@ -33,6 +34,7 @@ export function UserNav() {
   async function handleLogout() {
     const supabase = createBrowserClient();
     await supabase.auth.signOut();
+    resetUser();
     window.location.href = "/login";
   }
 
@@ -53,7 +55,7 @@ export function UserNav() {
       >
         <div className="border-b border-border px-4 py-3">
           <p className="text-xs text-muted-foreground">Signed in as</p>
-          <p className="mt-0.5 truncate text-sm font-medium text-foreground">
+          <p className="ph-mask mt-0.5 truncate text-sm font-medium text-foreground">
             {user.email}
           </p>
         </div>

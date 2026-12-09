@@ -1067,7 +1067,7 @@ export function ItineraryLocationRow({
                     }
                     aria-label={canEditNote ? "Click to edit note" : undefined}
                   >
-                    <p className="text-sm leading-relaxed text-foreground/80 pr-6">
+                    <p className="ph-mask text-sm leading-relaxed text-foreground/80 pr-6">
                       {optionLocation.location.note}
                     </p>
                     {canEditNote && (

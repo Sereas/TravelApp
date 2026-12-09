@@ -74,12 +74,14 @@ docker-compose --profile dev up   # Dev with hot-reload
 - `TRUSTED_PROXY_HOPS` — integer 0..5 (default `0` = use the socket peer); number of trusted proxies that each append one `X-Forwarded-For` entry. The rate-limit key (`client_ip` in `core/client_ip.py`) is the entry N-th from the right (IPv6 keyed on its /64, IPv4-mapped folded to IPv4), so client-supplied left-side entries cannot be spoofed. Calibrate: send one request without `X-Forwarded-For`, read `xff_chain` on its `request_completed` log line (one class letter per entry: G global, C Cloudflare, P private/CGNAT/reserved, X invalid; never values), and set the variable to the position-from-right of the right-most `G`. With hops > 0 the socket peer is never used (it is client-controlled under uvicorn `*`): a chain that is too short, has a blank/invalid selected entry, or has a non-proxy (`G`/`X`) entry to the right of the selected one fails closed to the shared key `xff-invalid` and logs `client_ip_unexpected_chain` (at most 1/min, shapes only); a selected `C`/`P` entry is still used with a `client_ip_untrusted_selection` warning. Invalid values refuse to start
 - `FORWARDED_ALLOW_IPS` — (Docker/uvicorn) proxy IPs/CIDRs trusted for uvicorn's `X-Forwarded-*` rewrite of `request.client`/scheme (default `127.0.0.1`). `*` may stay on Render: `client_ip` does not rely on it when `TRUSTED_PROXY_HOPS` > 0
 - `DB_TIMEOUT_SECONDS` (10), `DB_STORAGE_TIMEOUT_SECONDS` (30), `THREADPOOL_SIZE` (40), `SCRAPER_MAX_CONCURRENCY` (1), `SCRAPER_TIMEOUT_SECONDS` (90), `LIST_IMPORT_MAX_ITEMS` (100)
+- `POSTHOG_API_KEY` (`phc_…` project key; analytics is off when empty), `POSTHOG_HOST` (default `https://eu.i.posthog.com`), `POSTHOG_DISABLED` (kill switch; tests force it on), `POSTHOG_API_REQUEST_SAMPLE_RATE` (1.0), `POSTHOG_AUTOCOMPLETE_SAMPLE_RATE` (0.1), `POSTHOG_CLIENT_ERROR_SAMPLE_RATE` (0.1; applies to 401/404/429 and unmatched routes) — rates must be 0..1, invalid refuses to start; other errors (5xx, 400/403/409/422) are never sampled out; a per-process ceiling of 50 events/s drops excess events
 - `LOG_LEVEL`, `LOG_FORMAT` — structlog config (`INFO`/`json` defaults)
 - `FRONTEND_BASE_URL` — used for share/invite link generation (default: `https://shtabtravel.vercel.app`)
 
 **Frontend** (`.env.local` inside `frontend/`):
 - `NEXT_PUBLIC_API_URL` — backend base URL (defaults to `http://localhost:8000`)
 - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `NEXT_PUBLIC_POSTHOG_KEY` — PostHog project key (`phc_…`, public by design). Inlined at build time, so set it in Vercel **Production only**; unset (local dev, CI, previews, Vitest) means analytics is fully off. Optional `NEXT_PUBLIC_POSTHOG_UI_HOST` (default `https://eu.posthog.com`)
 
 **E2E** (`.env.e2e` inside `frontend/e2e/`):
 - `E2E_USER_EMAIL`, `E2E_USER_PASSWORD` — test account credentials
@@ -96,6 +98,7 @@ docker-compose --profile dev up   # Dev with hot-reload
 - **`core/config.py`** — Settings loaded from env via `get_settings()` (lru_cached); includes Google API cost guard settings (kill switches + daily caps)
 - **`core/logging.py`** — Structlog setup; JSON logs in production, pretty console in dev
 - **`core/rate_limit.py`** — Slowapi limiter; user-id-based for auth endpoints, IP-based for public; default 100/minute
+- **`core/analytics.py`** — PostHog (EU) product analytics; `init_analytics`/`shutdown_analytics` in the lifespan; `capture_api_request` (called by `RequestLoggingMiddleware`: route template, status, duration, `authenticated`, `trip_id`; distinct_id = JWT user id from `request.state.user_id`, else a random id without a person profile; the client `X-PostHog-Distinct-Id` is only carried as the `client_distinct_id` property, never used as identity), `capture_event`, `capture_exception`; also emits `upstream_unavailable`, `google_quota_refused` (guard refusals) and `list_import_finished`. Every call is a no-op when disabled, never raises, never blocks (SDK queue + background thread). Never sends raw paths, queries, IPs, emails or headers; `before_send` scrubs exception messages (URL queries, emails, JWTs, 32+ char tokens)
 - **`core/google_guard.py`** — Cost guard enforcement: `ensure_google_allowed()` checks kill-switch flags (503 if disabled); `bump_google_quota()` / `bump_google_quota_sync()` enforce per-user daily caps via `bump_google_usage` RPC (429 if exceeded)
 - **`dependencies.py`** — `get_current_user_id()` and `get_current_user_email()` FastAPI dependencies; validates Supabase JWT (ES256 JWKS -> HS256 fallback); Google client singletons (`get_google_places_client()`, `get_google_places_client_optional()`, `get_google_routes_client()`)
 - **`db/supabase.py`** — `get_supabase_client()` dependency with instrumentation wrapper; logs every `.execute()` at DEBUG with table/rpc name, operation type, duration, row counts; uses `SUPABASE_SERVICE_ROLE_KEY` exclusively (bypasses RLS — access enforced in Python via membership RPCs)
@@ -190,6 +193,7 @@ Route metrics are computed lazily: segments are only calculated when the user vi
 | `/trips/[id]` | Trip detail page (locations + itinerary tabs) |
 | `/shared/[token]` | Public shared trip viewer (read-only, no auth) |
 | `/invite/[token]` | Trip invitation accept page |
+| `/ingest/[...path]` | Same-origin reverse proxy to PostHog Cloud EU (Route Handler, GET/POST). A plain `next.config` rewrite would forward the browser's `Cookie` header (Supabase access/refresh tokens) to PostHog, so the handler forwards only `content-type`, `content-encoding`, `user-agent` and the platform client IP (`x-vercel-forwarded-for` -> `x-forwarded-for`, for GeoIP); it serves only an allowlist of upstream paths (`/e/`, `/i/v0/e/`, `/s/`, `/flags/`, `/static/*`, `/array/*`, else 404), caps bodies at 2 MB (413) and only relays safe response content types. Not for anything else |
 
 #### Key Files
 
@@ -204,7 +208,12 @@ Route metrics are computed lazily: segments are only calculated when the user vi
 - **`lib/itinerary-derived.ts`** — Computed itinerary state helpers
 - **`lib/itinerary-mutations.ts`** — Immutable state mutation builders for tree updates
 - **`lib/image-crop.ts`** — Image cropping utilities (user photo uploads)
-- **`proxy.ts`** — Next.js 16 proxy (formerly `middleware.ts`); skips Supabase refresh for `/shared/*` and `/invite/*` paths; delegates auth to `updateSession()`
+- **`proxy.ts`** — Next.js 16 proxy (formerly `middleware.ts`); skips Supabase refresh for `/shared/*` and `/invite/*` paths; delegates auth to `updateSession()`. The matcher excludes `ingest` so analytics batches are never redirected to `/login` or trigger a Supabase call
+- **`instrumentation-client.ts`** — initialises posthog-js before hydration (`api_host: "/ingest"`, `person_profiles: identified_only`, autocapture on, replay masks all inputs and `.ph-mask`). No-op without `NEXT_PUBLIC_POSTHOG_KEY` or under `navigator.webdriver` (Playwright, incl. the production check). `next.config.mjs` sets `skipTrailingSlashRedirect: true` because PostHog endpoints end in `/`. The CSP is deliberately unchanged: everything is same-origin via `/ingest` (`connect-src 'self'`, `script-src 'self'`); do not add PostHog origins
+- **`lib/analytics/`** — the only place that imports `posthog-js` (components import `@/lib/analytics`; tests mock it). `index.ts`: typed `track(event, props)` (string-literal event union `EventMap`, no free-text properties by design), `identifyUser` (distinct_id = Supabase user id; email only as person property), `resetUser`, `captureError`, `getTracingHeaders`, `routeTemplate`. `scrub.ts`: pure `before_send` scrubber (share/invite tokens -> `:token`, credential query params and fragments removed, `aria-label`/`title` attributes redacted in `$elements_chain`, emails -> `[email]` outside the person profile). Add an event to `EventMap` first, then emit it only after the API call succeeded
+- **`components/analytics/AnalyticsIdentity.tsx`** — mounted in `app/layout.tsx`; identifies on session, resets only on `SIGNED_OUT`, and consumes the short-lived `ph_auth_evt` cookie (`signup|login:google|email`, set by `app/auth/callback/route.ts`, not for password recovery) to emit `user_signed_up` / `user_logged_in`
+- **Analytics privacy convention** — any new component that renders an email, a note, a confirmation code, a share/invite URL or a user-supplied name must carry `ph-mask` (hidden in replay); URL containers and controls whose `aria-label`/`title` carry an email must also carry `ph-no-capture` (excluded from autocapture). Never send `ApiError.detail`/`message` to analytics (422 bodies echo user input)
+- **`X-PostHog-Session-Id` / `X-PostHog-Distinct-Id`** — sent by `lib/api/transport.ts` (and the SSE import) on backend requests only when PostHog is initialised, so backend events join the same person/replay. Linking only, never authorisation. `reportApiFailure` reports network/5xx/429 failures (route template + code only)
 - **`lib/supabase/`** — Three Supabase client factories: `client.ts` (browser), `server.ts` (Server Components), `middleware.ts` (`updateSession()` used by `proxy.ts`, with public path config)
 - **`lib/location-constants.ts`** — Category definitions with colors, icons, gradients; `REQUIRES_BOOKING_OPTIONS`; `CATEGORY_META` styling metadata
 - **`lib/read-only-context.ts`** — React context for read-only mode (shared trips)
@@ -222,6 +231,7 @@ Route metrics are computed lazily: segments are only calculated when the user vi
 #### Key Dependencies
 
 - **Framework:** Next.js 16.5, React 19.3, TypeScript 5.6
+- **Analytics:** posthog-js 1.458.0 (pinned exact; proxied via `/ingest`)
 - **UI:** Radix UI, Tailwind CSS 3.4, lucide-react icons, class-variance-authority
 - **Maps:** MapLibre GL 4.3 (open-source)
 - **Auth/DB:** @supabase/ssr 0.8, @supabase/supabase-js 2.97

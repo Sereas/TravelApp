@@ -17,6 +17,7 @@ import type { TransportMode } from "@/components/itinerary/itinerary-route-const
 import { AddLocationsToOptionDialog } from "@/components/itinerary/AddLocationsToOptionDialog";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { useReadOnly } from "@/lib/read-only-context";
+import { track } from "@/lib/analytics";
 import {
   TIME_PERIOD_LABELS,
   normalizeTimePeriod,
@@ -420,6 +421,10 @@ export function ItineraryDayCard({
             option_location_ids: locationIds,
           }
         );
+        track("route_created", {
+          transport_mode: transportMode,
+          stop_count: locationIds.length,
+        });
         await safeRouteCreated(day.id, currentOption.id, routeResponse);
       }
       // Clear builder state on success

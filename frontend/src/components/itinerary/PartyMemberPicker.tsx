@@ -191,7 +191,7 @@ export function PartyMemberPicker({
                   >
                     {getInitials(name)}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-xs">
+                  <span className="ph-mask min-w-0 flex-1 truncate text-xs">
                     {name}
                   </span>
                   {checked && (
@@ -261,7 +261,7 @@ export function PartyMemberPicker({
             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-inherit text-[9px] font-semibold">
               {getInitials(entry.name)}
             </span>
-            <span className="max-w-[72px] truncate">{entry.name}</span>
+            <span className="ph-mask max-w-[72px] truncate">{entry.name}</span>
             {!disabled && (
               <button
                 type="button"
@@ -314,7 +314,7 @@ export function PartyMemberPicker({
             !entry.member_id && "border-dashed"
           )}
         >
-          <span className="max-w-[120px] truncate">{entry.name}</span>
+          <span className="ph-mask max-w-[120px] truncate">{entry.name}</span>
           {!disabled && (
             <button
               type="button"

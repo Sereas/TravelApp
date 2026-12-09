@@ -14,6 +14,7 @@ from slowapi.errors import RateLimitExceeded
 
 from backend.app.clients.google_places import GooglePlacesClient, GooglePlacesDisabledError
 from backend.app.clients.google_routes import GoogleRoutesClient, GoogleRoutesDisabledError
+from backend.app.core import analytics
 from backend.app.core.config import get_settings
 from backend.app.core.logging import setup_logging
 from backend.app.core.rate_limit import DefaultLimitSlowAPIMiddleware, limiter
@@ -66,6 +67,8 @@ async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
         cors_origin_count=len(_cors_origins),
     )
 
+    analytics.init_analytics(settings)
+
     # Google Places client
     places_client: GooglePlacesClient | None = None
     try:
@@ -95,6 +98,7 @@ async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
     if routes_client is not None:
         routes_client.close()
         _logger.info("google_routes_client_closed")
+    analytics.shutdown_analytics()
 
 
 def _docs_kwargs(app_env: str) -> dict[str, None]:
@@ -153,12 +157,28 @@ async def _upstream_unavailable_handler(request, exc: httpx.TransportError):
         error_type=type(exc).__name__,
         error_category="infra",
     )
+    distinct_id, _ = analytics.request_identity(request)
+    analytics.capture_event(
+        "upstream_unavailable",
+        distinct_id,
+        {"error_type": type(exc).__name__, "route": route_template(request)},
+    )
     return JSONResponse(status_code=503, content={"detail": "Service temporarily unavailable"})
 
 
 @app.exception_handler(Exception)
 async def _unhandled_exception_handler(request, exc: Exception):
     """Last resort: never return stack traces or driver/DB error text to the client."""
+    distinct_id, _ = analytics.request_identity(request)
+    analytics.capture_exception(
+        exc,
+        distinct_id,
+        {
+            "route": route_template(request),
+            "method": request.method,
+            "request_id": getattr(request.state, "request_id", None),
+        },
+    )
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 

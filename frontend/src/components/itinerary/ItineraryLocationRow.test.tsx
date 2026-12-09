@@ -99,6 +99,11 @@ describe("ItineraryLocationRow", () => {
     expect(screen.getByText(/9:00-23:00/)).toBeInTheDocument();
   });
 
+  it("masks the location note in session replay", () => {
+    renderRow({ expanded: true });
+    expect(screen.getByText("Go at sunset")).toHaveClass("ph-mask");
+  });
+
   it("renders a location image when one is available", () => {
     renderRow({
       optionLocation: {

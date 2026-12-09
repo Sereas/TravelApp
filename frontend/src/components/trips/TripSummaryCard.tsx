@@ -71,7 +71,7 @@ export function TripSummaryCard({
               {emails.slice(0, 3).map((email) => (
                 <div
                   key={email}
-                  className="flex h-7 w-7 items-center justify-center rounded-full bg-brand/15 text-[10px] font-bold uppercase text-brand ring-2 ring-card"
+                  className="ph-no-capture ph-mask flex h-7 w-7 items-center justify-center rounded-full bg-brand/15 text-[10px] font-bold uppercase text-brand ring-2 ring-card"
                   title={email}
                 >
                   {email[0]}

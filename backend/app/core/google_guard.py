@@ -35,6 +35,7 @@ from uuid import UUID
 import structlog
 from fastapi import HTTPException, status
 
+from backend.app.core import analytics
 from backend.app.core.config import get_settings
 
 logger: structlog.stdlib.BoundLogger = structlog.get_logger("google_guard")
@@ -45,7 +46,18 @@ GoogleEndpoint = Literal[
 ]
 
 
-def ensure_google_allowed(settings, endpoint: str) -> None:
+def _emit_refused(
+    endpoint: str, reason: str, cap: int | None, user_id: UUID | str | None = None
+) -> None:
+    """Analytics only: never raises, never changes the refusal."""
+    analytics.capture_event(
+        "google_quota_refused",
+        str(user_id) if user_id else None,
+        {"endpoint": endpoint, "reason": reason, "cap": cap},
+    )
+
+
+def ensure_google_allowed(settings, endpoint: str, user_id: UUID | str | None = None) -> None:
     """Raise HTTPException(503) if a Google endpoint is disabled via config.
 
     Kill-switch matrix:
@@ -72,6 +84,7 @@ def ensure_google_allowed(settings, endpoint: str) -> None:
             endpoint=endpoint,
             flag="google_apis_disabled",
         )
+        _emit_refused(endpoint, "kill_switch", None, user_id)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Google integrations are temporarily disabled",
@@ -85,6 +98,7 @@ def ensure_google_allowed(settings, endpoint: str) -> None:
             endpoint=endpoint,
             flag="google_autocomplete_disabled",
         )
+        _emit_refused(endpoint, "kill_switch", None, user_id)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Google autocomplete is temporarily disabled",
@@ -96,6 +110,7 @@ def ensure_google_allowed(settings, endpoint: str) -> None:
             endpoint=endpoint,
             flag="google_routes_disabled",
         )
+        _emit_refused(endpoint, "kill_switch", None, user_id)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Google routes are temporarily disabled",
@@ -107,6 +122,7 @@ def ensure_google_allowed(settings, endpoint: str) -> None:
             endpoint=endpoint,
             flag="google_list_import_disabled",
         )
+        _emit_refused(endpoint, "kill_switch", None, user_id)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Google list import is temporarily disabled",
@@ -148,6 +164,7 @@ def bump_google_quota_sync(
             user_id=str(user_id),
             daily_cap=daily_cap,
         )
+        _emit_refused(endpoint, "user_cap", int(daily_cap), user_id)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
@@ -216,6 +233,7 @@ def reserve_google_quota(
             user_id=str(user_id),
             global_cap=global_cap,
         )
+        _emit_refused(endpoint, "global_cap", global_cap, user_id)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
@@ -230,6 +248,7 @@ def reserve_google_quota(
         daily_cap=user_cap,
         outcome=outcome,
     )
+    _emit_refused(endpoint, "user_cap", user_cap, user_id)
     raise HTTPException(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         detail=(

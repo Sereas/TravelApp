@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { ErrorBanner } from "@/components/feedback/ErrorBanner";
 import { createBrowserClient } from "@/lib/supabase";
 import { safeInternalPath } from "@/lib/safe-url";
+import { identifyUser, track } from "@/lib/analytics";
 
 type AuthMode = "login" | "signup";
 
@@ -17,6 +18,7 @@ export function LoginForm() {
   // Only same-origin paths are honoured; anything else falls back to /trips.
   const redirectTo = safeInternalPath(searchParams.get("redirect"));
   const initialTab = searchParams.get("tab");
+  const viaInvite = !!redirectTo?.startsWith("/invite/");
 
   useEffect(() => {
     const supabase = createBrowserClient();
@@ -59,6 +61,7 @@ export function LoginForm() {
         return;
       }
 
+      track("signup_started", { method: "password", via_invite: viaInvite });
       const callbackUrl = redirectTo
         ? `${window.location.origin}/auth/callback?next=${encodeURIComponent(redirectTo)}`
         : `${window.location.origin}/auth/callback`;
@@ -79,16 +82,21 @@ export function LoginForm() {
       return;
     }
 
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
 
     if (error) {
+      // Code only: the message can echo the email address.
+      track("login_failed", { method: "password", code: error.code });
       setError(error.message);
       setLoading(false);
       return;
     }
+
+    if (data?.user) identifyUser(data.user);
+    track("user_logged_in", { method: "password" });
 
     router.push(redirectTo || "/trips");
     router.refresh();
@@ -96,6 +104,7 @@ export function LoginForm() {
 
   async function handleGoogleLogin() {
     setError(null);
+    track("oauth_started", { provider: "google", via_invite: viaInvite });
     const supabase = createBrowserClient();
     const oauthCallback = redirectTo
       ? `${window.location.origin}/auth/callback?next=${encodeURIComponent(redirectTo)}`
@@ -133,6 +142,7 @@ export function LoginForm() {
       setError(error.message);
       return;
     }
+    track("password_reset_requested");
     setResetSent(true);
   }
 

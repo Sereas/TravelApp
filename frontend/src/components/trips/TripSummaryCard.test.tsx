@@ -80,6 +80,19 @@ describe("TripSummaryCard", () => {
     expect(screen.getByText("+2")).toBeInTheDocument();
   });
 
+  it("keeps the email-bearing traveler avatars out of autocapture and replay", () => {
+    render(
+      <TripSummaryCard
+        locations={[]}
+        addedByEmails={new Set(["alice@test.com"])}
+      />
+    );
+    expect(screen.getByTitle("alice@test.com")).toHaveClass(
+      "ph-no-capture",
+      "ph-mask"
+    );
+  });
+
   it("shows 'No travelers yet' when no emails", () => {
     render(<TripSummaryCard locations={[]} addedByEmails={new Set()} />);
     expect(screen.getByText("No travelers yet")).toBeInTheDocument();

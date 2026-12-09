@@ -156,6 +156,11 @@ describe("BookingDetailsSection — rendering", () => {
     expect(screen.getByText(/120/)).toBeInTheDocument();
   });
 
+  it("masks the confirmation code in session replay", () => {
+    renderSection({ booking: CONFIRMED_BOOKING });
+    expect(screen.getByText("GVA-8821-X")).toHaveClass("ph-mask");
+  });
+
   it("enters edit mode when ticket stub is clicked", async () => {
     // The mock default returns a valid booking so party_members is defined
     renderSection({ booking: CONFIRMED_BOOKING });

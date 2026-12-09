@@ -22,7 +22,7 @@
  *     hidden — never called via a no-op stub. This makes drift detectable.
  */
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { Compass, DollarSign, FileText, MapPin } from "lucide-react";
 
 import type { Location, Trip, ImageCropData } from "@/lib/api";
@@ -40,6 +40,7 @@ import { SmartLocationInput } from "@/components/locations/SmartLocationInput";
 import { EditLocationRow } from "@/components/locations/EditLocationRow";
 import { PlacesSidebarMapTrigger } from "@/features/trip-view/PlacesSidebarMapTrigger";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { track } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
 import { useReadOnly } from "@/lib/read-only-context";
 
@@ -185,6 +186,7 @@ export function TripView({
   const [activeTab, setActiveTab] = useState<
     "locations" | "itinerary" | "budget" | "documents"
   >("locations");
+  const lastTrackedTabRef = useRef<string>("locations");
 
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [cityFilter, setCityFilter] = useState<string | null>(null);
@@ -394,7 +396,13 @@ export function TripView({
       {/* Tabs — underline navigation (Radix: roving tabindex + arrow keys) */}
       <Tabs
         value={activeTab}
-        onValueChange={(value) => setActiveTab(value as typeof activeTab)}
+        onValueChange={(value) => {
+          setActiveTab(value as typeof activeTab);
+          // Radix can report the same activation twice (pointer + focus).
+          if (value === lastTrackedTabRef.current) return;
+          lastTrackedTabRef.current = value;
+          track("trip_tab_viewed", { tab: value, read_only: isReadOnly });
+        }}
       >
         <div className="sticky top-[calc(3.5rem+var(--safe-top))] z-30 -mx-4 bg-background/95 px-4 pt-3 backdrop-blur-sm sm:-mx-6 sm:px-6 md:-mx-8 md:px-8">
           <TabsList aria-label="Trip sections">

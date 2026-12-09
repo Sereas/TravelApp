@@ -58,6 +58,15 @@ describe("next.config.mjs — production", () => {
     rules = await config.headers!();
   });
 
+  it("skips the trailing-slash redirect so PostHog /ingest/e/ is not redirected", () => {
+    expect(config.skipTrailingSlashRedirect).toBe(true);
+  });
+
+  it("does not allow any PostHog origin in the CSP (everything goes via /ingest)", () => {
+    const csp = headersFor(rules, "/").get("content-security-policy")!;
+    expect(csp).not.toMatch(/posthog/i);
+  });
+
   it("hides the framework and disables production source maps", () => {
     expect(config.poweredByHeader).toBe(false);
     expect(config.productionBrowserSourceMaps).toBe(false);

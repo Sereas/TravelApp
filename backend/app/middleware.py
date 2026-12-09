@@ -9,6 +9,7 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import Response
 
+from backend.app.core import analytics
 from backend.app.core.client_ip import xff_chain
 
 logger: structlog.stdlib.BoundLogger = structlog.get_logger("http")
@@ -52,6 +53,8 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         request_id = str(uuid.uuid4())
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)
+        # Shared via the ASGI scope so outer exception handlers can read it.
+        request.state.request_id = request_id
 
         start = time.perf_counter()
         method = request.method
@@ -68,6 +71,9 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
                 duration_ms=duration_ms,
                 error_category="internal",
                 exc_info=True,
+            )
+            analytics.capture_api_request(
+                request, route_template(request), 500, duration_ms, request_id
             )
             raise
 
@@ -93,6 +99,8 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             # Calibration for TRUSTED_PROXY_HOPS: per-entry class letters, never the values.
             xff_chain=xff,
         )
+
+        analytics.capture_api_request(request, path, status_code, duration_ms, request_id)
 
         response.headers["X-Request-ID"] = request_id
         return response

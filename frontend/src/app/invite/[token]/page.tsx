@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { api, type InvitePreview } from "@/lib/api";
 import { createBrowserClient } from "@/lib/supabase";
+import { track } from "@/lib/analytics";
 import { LoadingSpinner } from "@/components/feedback/LoadingSpinner";
 import { Button } from "@/components/ui/button";
 import { Compass } from "lucide-react";
@@ -27,6 +28,7 @@ export default function InvitePage() {
     async function load() {
       try {
         const preview = await api.members.getInvitePreview(token);
+        track("invite_viewed", { status: preview.status });
 
         if (preview.status !== "active") {
           setState({ kind: preview.status as "expired" | "revoked" });
@@ -42,6 +44,7 @@ export default function InvitePage() {
         if (user) {
           try {
             const result = await api.members.acceptInvitation(token);
+            track("invite_accepted");
             router.replace(`/trips/${result.trip_id}`);
             return;
           } catch (acceptErr) {
@@ -62,10 +65,12 @@ export default function InvitePage() {
         if (err instanceof Error && "status" in err) {
           const status = (err as { status: number }).status;
           if (status === 404) {
+            track("invite_viewed", { status: "not_found" });
             setState({ kind: "not_found" });
             return;
           }
         }
+        track("invite_viewed", { status: "error" });
         setState({
           kind: "error",
           message: err instanceof Error ? err.message : "Something went wrong",
@@ -79,10 +84,12 @@ export default function InvitePage() {
   const loginRedirect = encodeURIComponent(`/invite/${token}`);
 
   function handleLogin() {
+    track("invite_login_clicked");
     router.push(`/login?redirect=${loginRedirect}`);
   }
 
   function handleSignup() {
+    track("invite_signup_clicked");
     router.push(`/login?redirect=${loginRedirect}&tab=signup`);
   }
 

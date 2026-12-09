@@ -729,7 +729,7 @@ export function LocationCard({
                   <div
                     ref={noteRef}
                     className={cn(
-                      "rounded-lg bg-primary/[0.06] py-1.5 px-2.5 text-xs leading-relaxed text-foreground/80 break-words",
+                      "ph-mask rounded-lg bg-primary/[0.06] py-1.5 px-2.5 text-xs leading-relaxed text-foreground/80 break-words",
                       !noteExpanded && "line-clamp-2",
                       !readOnly &&
                         tripId &&
@@ -899,7 +899,7 @@ export function LocationCard({
                 </button>
               </div>
               {!readOnly && added_by_email && (
-                <p className="text-xs text-muted-foreground/60">
+                <p className="ph-mask text-xs text-muted-foreground/60">
                   Added by {added_by_email}
                 </p>
               )}

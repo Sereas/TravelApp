@@ -43,6 +43,22 @@ def _parse_trusted_proxy_hops(raw: str | None) -> int:
     return hops
 
 
+def _parse_sample_rate(name: str, default: float) -> float:
+    """Parse a 0..1 sample rate env var (unset/blank = default); else refuse to start."""
+    raw = os.getenv(name)
+    value = (raw or "").strip()
+    if not value:
+        return default
+    try:
+        rate = float(value)
+    except ValueError:
+        rate = -1.0
+    # NaN fails both comparisons, inf fails the upper bound.
+    if not 0.0 <= rate <= 1.0:
+        raise ValueError(f"{name} must be a number between 0 and 1, got: {raw!r}")
+    return rate
+
+
 _DEV_CORS_ORIGINS = (
     "http://localhost:3000",
     "http://localhost:3001",
@@ -191,6 +207,21 @@ class Settings:
 
         # Number of trusted reverse proxies that append to X-Forwarded-For (0 = use socket peer).
         self.trusted_proxy_hops: int = _parse_trusted_proxy_hops(os.getenv("TRUSTED_PROXY_HOPS"))
+
+        # PostHog product analytics (disabled when the key is empty or the kill switch is on).
+        self.posthog_api_key: str = os.getenv("POSTHOG_API_KEY", "").strip()
+        self.posthog_host: str = os.getenv("POSTHOG_HOST", "").strip() or "https://eu.i.posthog.com"
+        self.posthog_disabled: bool = _bool_env("POSTHOG_DISABLED")
+        self.posthog_api_request_sample_rate: float = _parse_sample_rate(
+            "POSTHOG_API_REQUEST_SAMPLE_RATE", 1.0
+        )
+        self.posthog_autocomplete_sample_rate: float = _parse_sample_rate(
+            "POSTHOG_AUTOCOMPLETE_SAMPLE_RATE", 0.1
+        )
+        # 401/404/429 and unmatched routes: cheap for anonymous callers to flood.
+        self.posthog_client_error_sample_rate: float = _parse_sample_rate(
+            "POSTHOG_CLIENT_ERROR_SAMPLE_RATE", 0.1
+        )
 
         # A5: DB client timeouts (seconds) and worker threadpool size.
         self.db_timeout_seconds: int = _int_env("DB_TIMEOUT_SECONDS", 10)

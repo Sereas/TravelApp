@@ -1,4 +1,5 @@
 import { createBrowserClient } from "@/lib/supabase";
+import { getTracingHeaders, routeTemplate, track } from "@/lib/analytics";
 
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -62,6 +63,62 @@ export function apiErrorFromBody(body: unknown, status: number): ApiError {
   return new ApiError(describeDetail(detail, status), status, detail);
 }
 
+const SAFE_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+function isAbort(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "AbortError";
+}
+
+/**
+ * Report an unexpected API failure to analytics: network errors (status 0),
+ * 5xx and 429 only. Other 4xx are normal flows and the backend already records
+ * them. Sends the route TEMPLATE and the machine code, never `detail`/`message`
+ * (422 details echo user input).
+ */
+export function reportApiFailure(info: {
+  method: string;
+  path: string;
+  status: number;
+  code?: string;
+}): void {
+  const { status } = info;
+  if (!(status === 0 || status === 429 || status >= 500)) return;
+  track("api_client_error", {
+    method: info.method.toUpperCase(),
+    route: routeTemplate(info.path),
+    status,
+    code: info.code && SAFE_CODE.test(info.code) ? info.code : undefined,
+  });
+}
+
+/** fetch() that reports network failures (not user aborts) and rethrows. */
+export async function fetchReporting(
+  path: string,
+  init: RequestInit,
+  method: string
+): Promise<Response> {
+  try {
+    return await fetch(`${API_BASE}${path}`, init);
+  } catch (err) {
+    if (!isAbort(err)) {
+      reportApiFailure({ method, path, status: 0 });
+    }
+    throw err;
+  }
+}
+
+/** Throw an ApiError for a non-ok response, reporting it first. */
+export async function throwApiError(
+  res: Response,
+  method: string,
+  path: string
+): Promise<never> {
+  const body = await res.json().catch(() => ({}));
+  const error = apiErrorFromBody(body, res.status);
+  reportApiFailure({ method, path, status: res.status, code: error.code });
+  throw error;
+}
+
 export async function getAccessToken(): Promise<string | null> {
   const supabase = createBrowserClient();
   const {
@@ -86,6 +143,7 @@ export async function request<T>(
 
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    ...getTracingHeaders(),
     ...(options.headers as Record<string, string>),
   };
 
@@ -96,18 +154,18 @@ export async function request<T>(
     }
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  const res = await fetchReporting(
+    path,
+    { ...options, headers },
+    options.method ?? "GET"
+  );
 
   if (res.status === 204) {
     return undefined as T;
   }
 
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw apiErrorFromBody(body, res.status);
+    return throwApiError(res, options.method ?? "GET", path);
   }
 
   return res.json();
@@ -127,24 +185,23 @@ export async function requestUpload<T>(
     }
   }
 
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...getTracingHeaders() };
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: "POST",
-    headers,
-    body: formData,
-  });
+  const res = await fetchReporting(
+    path,
+    { method: "POST", headers, body: formData },
+    "POST"
+  );
 
   if (res.status === 204) {
     return undefined as T;
   }
 
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw apiErrorFromBody(body, res.status);
+    return throwApiError(res, "POST", path);
   }
 
   return res.json();

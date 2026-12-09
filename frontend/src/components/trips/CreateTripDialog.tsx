@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { ErrorBanner } from "@/components/feedback/ErrorBanner";
 import { api, type Trip } from "@/lib/api";
+import { track } from "@/lib/analytics";
 
 interface CreateTripDialogProps {
   trigger: React.ReactNode;
@@ -63,6 +64,12 @@ export function CreateTripDialog({
         name,
         start_date: toISODate(startDate),
         end_date: toISODate(endDate),
+      });
+      const durationDays =
+        startDate && endDate ? differenceInDays(endDate, startDate) + 1 : null;
+      track("trip_created", {
+        has_dates: durationDays !== null,
+        ...(durationDays !== null ? { duration_days: durationDays } : {}),
       });
       onCreated(trip);
       setOpen(false);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { track } from "@/lib/analytics";
 import {
   api,
   type ItineraryDay,
@@ -255,6 +256,14 @@ export function useItineraryState({
             await api.itinerary.updateDay(tripId, dayId, {
               active_option_id: optionId,
             });
+            const selectedIndex = itinerary?.days
+              .find((day) => day.id === dayId)
+              ?.options.find((option) => option.id === optionId)?.option_index;
+            if (selectedIndex !== undefined) {
+              track("itinerary_option_selected", {
+                option_index: selectedIndex,
+              });
+            }
           } catch (err) {
             // Roll back to the previous pointer so the UI stays consistent
             // with server state.
@@ -288,6 +297,7 @@ export function useItineraryState({
     setAddDayLoading(true);
     try {
       await api.itinerary.createDay(tripId);
+      track("itinerary_day_added");
       await fetchItinerary();
     } catch (err) {
       setItineraryActionError(
@@ -303,7 +313,10 @@ export function useItineraryState({
       setItineraryActionError(null);
       setGenerateDaysLoading(true);
       try {
-        await api.itinerary.generateDays(tripId);
+        const generated = await api.itinerary.generateDays(tripId);
+        track("itinerary_days_generated", {
+          count: Array.isArray(generated) ? generated.length : 0,
+        });
         await fetchItinerary();
       } catch (err) {
         if (
@@ -407,6 +420,9 @@ export function useItineraryState({
             { created_by: label }
           );
         }
+        track("itinerary_option_created", {
+          option_index: newOption.option_index,
+        });
         setItinerary((prev) => {
           if (!prev) return prev;
           return mutateDay(prev, dayId, (day) => ({
@@ -443,6 +459,9 @@ export function useItineraryState({
   const handleDeleteOption = useCallback(
     async (dayId: string, optionId: string) => {
       setItineraryActionError(null);
+      const deletedIndex = itinerary?.days
+        .find((day) => day.id === dayId)
+        ?.options.find((option) => option.id === optionId)?.option_index;
       // Optimistically remove the option and, if it was the active pointer,
       // clear `active_option_id` so `getSelectedOption` falls back to Main
       // immediately. The DB mirrors this via the `ON DELETE SET NULL` FK on
@@ -457,7 +476,12 @@ export function useItineraryState({
               day.active_option_id === optionId ? null : day.active_option_id,
             options: day.options.filter((option) => option.id !== optionId),
           })),
-        serverCall: () => api.itinerary.deleteOption(tripId, dayId, optionId),
+        serverCall: async () => {
+          await api.itinerary.deleteOption(tripId, dayId, optionId);
+          if (deletedIndex !== undefined) {
+            track("itinerary_option_deleted", { option_index: deletedIndex });
+          }
+        },
         refetch: fetchItinerary,
         onError: (err) =>
           setItineraryActionError(
@@ -465,7 +489,7 @@ export function useItineraryState({
           ),
       });
     },
-    [fetchItinerary, setItineraryActionError, tripId]
+    [fetchItinerary, itinerary, setItineraryActionError, tripId]
   );
 
   const handleAddLocationsToOption = useCallback(
@@ -516,6 +540,7 @@ export function useItineraryState({
           optionId,
           items
         );
+        track("itinerary_locations_added", { count: locationIds.length });
         void fetchItinerary();
       } catch (err) {
         setItineraryActionError(
@@ -764,6 +789,9 @@ export function useItineraryState({
             );
           },
         });
+        if (!failed) {
+          track("itinerary_locations_reordered", { count: olIds.length });
+        }
         return !failed;
       };
       // Serialise order commits: a held arrow key fires several moves, and
@@ -855,6 +883,7 @@ export function useItineraryState({
           sort_order: existingCount,
           time_period: "morning",
         });
+        track("itinerary_locations_scheduled", { count: 1 });
 
         void fetchItinerary();
       } catch (err) {

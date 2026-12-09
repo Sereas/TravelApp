@@ -19,6 +19,11 @@ vi.mock("@/lib/supabase", () => ({
   }),
 }));
 
+const mockResetUser = vi.fn();
+vi.mock("@/lib/analytics", () => ({
+  resetUser: () => mockResetUser(),
+}));
+
 describe("UserNav", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -76,5 +81,37 @@ describe("UserNav", () => {
 
     expect(mockSignOut).toHaveBeenCalledOnce();
     expect(window.location.href).toBe("/login");
+  });
+
+  it("resets the analytics identity after sign-out, before navigating", async () => {
+    mockGetUser.mockResolvedValue({
+      data: { user: { email: "user@test.com" } },
+    });
+    let hrefAtReset: string | null = null;
+    mockResetUser.mockImplementation(() => {
+      hrefAtReset = window.location.href;
+    });
+    render(<UserNav />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /profile menu/i })
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: /sign out/i })
+    );
+
+    expect(mockResetUser).toHaveBeenCalledOnce();
+    expect(hrefAtReset).toBe("");
+    expect(window.location.href).toBe("/login");
+  });
+
+  it("masks the email in session replay", async () => {
+    mockGetUser.mockResolvedValue({
+      data: { user: { email: "user@test.com" } },
+    });
+    render(<UserNav />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: /profile menu/i })
+    );
+    expect(await screen.findByText("user@test.com")).toHaveClass("ph-mask");
   });
 });

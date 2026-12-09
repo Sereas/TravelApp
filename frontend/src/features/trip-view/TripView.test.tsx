@@ -89,6 +89,11 @@ vi.mock("@/components/itinerary/ItineraryTab", () => ({
 
 // Mock next/navigation so the component can call useRouter / useParams without
 // a real Next.js environment.
+const mockTrack = vi.fn();
+vi.mock("@/lib/analytics", () => ({
+  track: (...a: unknown[]) => mockTrack(...a),
+}));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   useParams: () => ({ id: "trip-abc" }),
@@ -239,6 +244,27 @@ describe("TripView — edit mode", () => {
     renderTripView();
     await userEvent.click(screen.getByRole("tab", { name: /itinerary/i }));
     expect(screen.getByTestId("itinerary-tab-mock")).toBeInTheDocument();
+  });
+
+  it("tracks trip_tab_viewed on tab switch (edit mode)", async () => {
+    mockTrack.mockClear();
+    renderTripView();
+    await userEvent.click(screen.getByRole("tab", { name: /itinerary/i }));
+    expect(mockTrack).toHaveBeenCalledWith("trip_tab_viewed", {
+      tab: "itinerary",
+      read_only: false,
+    });
+    expect(mockTrack).toHaveBeenCalledTimes(1);
+  });
+
+  it("tracks trip_tab_viewed with read_only=true in the shared view", async () => {
+    mockTrack.mockClear();
+    renderTripView({ readOnly: true, canShare: false });
+    await userEvent.click(screen.getByRole("tab", { name: /itinerary/i }));
+    expect(mockTrack).toHaveBeenCalledWith("trip_tab_viewed", {
+      tab: "itinerary",
+      read_only: true,
+    });
   });
 
   it("renders ItineraryTab with itineraryMutations when in edit mode", async () => {

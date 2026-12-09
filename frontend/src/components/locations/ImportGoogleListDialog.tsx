@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { track } from "@/lib/analytics";
 import { api, type ImportSSEEvent } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -62,6 +63,7 @@ export function ImportGoogleListDialog({
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [currentPlace, setCurrentPlace] = useState("");
   const abortRef = useRef<AbortController | null>(null);
+  const startedAtRef = useRef(0);
 
   function reset() {
     setUrl("");
@@ -95,6 +97,10 @@ export function ImportGoogleListDialog({
     setTimeout(reset, 200);
   }
 
+  function elapsedMs() {
+    return Math.max(0, Math.round(Date.now() - startedAtRef.current));
+  }
+
   function handleSSEEvent(event: ImportSSEEvent) {
     switch (event.event) {
       case "scraping":
@@ -112,6 +118,13 @@ export function ImportGoogleListDialog({
         setPhase("saving");
         break;
       case "complete":
+        track("list_import_completed", {
+          imported_count: event.imported_count,
+          existing_count: event.existing_count,
+          failed_count: event.failed_count,
+          quota_exhausted: event.quota_exhausted === true,
+          duration_ms: elapsedMs(),
+        });
         setResult({
           imported_count: event.imported_count,
           existing_count: event.existing_count,
@@ -124,6 +137,7 @@ export function ImportGoogleListDialog({
         setPhase("result");
         break;
       case "error":
+        track("list_import_failed", { duration_ms: elapsedMs() });
         setErrorMessage(event.message);
         setPhase("error");
         break;
@@ -137,6 +151,9 @@ export function ImportGoogleListDialog({
     const abortController = new AbortController();
     abortRef.current = abortController;
     setPhase("scraping");
+    startedAtRef.current = Date.now();
+    // Never the URL: it identifies a private list.
+    track("list_import_started");
 
     try {
       await api.locations.importGoogleListStream(
@@ -147,6 +164,7 @@ export function ImportGoogleListDialog({
       );
     } catch (err) {
       if (abortController.signal.aborted) return;
+      track("list_import_failed", { duration_ms: elapsedMs() });
       const msg =
         err instanceof Error ? err.message : "Import failed unexpectedly";
       setErrorMessage(msg);

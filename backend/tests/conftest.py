@@ -26,6 +26,51 @@ def make_test_jwt(sub: str = TEST_USER_ID, secret: str = "test-jwt-secret") -> s
 
 
 @pytest.fixture(autouse=True)
+def analytics_off(monkeypatch):
+    """A developer .env with POSTHOG_API_KEY must never make tests send events."""
+    monkeypatch.delenv("POSTHOG_API_KEY", raising=False)
+    monkeypatch.setenv("POSTHOG_DISABLED", "1")
+
+
+class FakePostHog:
+    """Records what analytics would have sent; stands in for ``posthog.Posthog``."""
+
+    def __init__(self, *, raise_on_capture: bool = False) -> None:
+        self.events: list[dict] = []
+        self.exceptions: list[dict] = []
+        self.raise_on_capture = raise_on_capture
+        self.shutdown_called = False
+
+    def capture(self, event, **kwargs):
+        if self.raise_on_capture:
+            raise RuntimeError("posthog exploded")
+        self.events.append({"event": event, **kwargs})
+
+    def capture_exception(self, exception, **kwargs):
+        if self.raise_on_capture:
+            raise RuntimeError("posthog exploded")
+        self.exceptions.append({"exception": exception, **kwargs})
+
+    def flush(self, *args, **kwargs):
+        pass
+
+    def shutdown(self):
+        self.shutdown_called = True
+
+
+@pytest.fixture
+def fake_posthog(monkeypatch):
+    """Install a recording fake as the analytics client (analytics 'enabled')."""
+    from backend.app.core import analytics
+
+    fake = FakePostHog()
+    monkeypatch.setattr(analytics, "_client", fake)
+    monkeypatch.setattr(analytics, "_bucket", analytics._TokenBucket(50, 50))
+    monkeypatch.setattr(analytics, "_priority_bucket", analytics._TokenBucket(10, 10))
+    return fake
+
+
+@pytest.fixture(autouse=True)
 def reset_settings_cache():
     """Clear config cache so env changes in tests take effect."""
     from backend.app.core.config import get_settings

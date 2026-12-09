@@ -605,7 +605,7 @@ async def _reserve_routes_budget(supabase: Any, user_id: str | UUID, unique_legs
     Other errors (DB outage) propagate, so the call fails closed.
     """
     try:
-        google_guard.ensure_google_allowed(get_settings(), GOOGLE_ROUTES_ENDPOINT)
+        google_guard.ensure_google_allowed(get_settings(), GOOGLE_ROUTES_ENDPOINT, user_id)
         await run_in_threadpool(
             google_guard.reserve_google_quota,
             supabase,

@@ -27,6 +27,9 @@ python-dotenv>=1.2.1
 # Structured logging
 structlog>=25.5.0
 
+# Product analytics (PostHog Cloud EU); pinned; before_send + capture_exception verified
+posthog==8.15.2
+
 # Rate limiting
 slowapi>=0.1.9
 

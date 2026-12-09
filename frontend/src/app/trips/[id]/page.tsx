@@ -45,6 +45,7 @@ import { format } from "date-fns";
 import { useItineraryState } from "@/features/itinerary/useItineraryState";
 import { TripView, type AddingLocationMode } from "@/features/trip-view";
 import { usePinHighlight } from "@/features/trip-view/usePinHighlight";
+import { track } from "@/lib/analytics";
 
 /** The dates the user is trying to move the trip to (and came from). */
 interface DateChangeTarget {
@@ -294,6 +295,7 @@ export default function TripDetailPage() {
         generate_missing_days: false,
         ...extra,
       });
+      track("trip_dates_changed", { action: reconcile ?? "none" });
       if (!mountedRef.current) return;
       setTrip((prev) => ({
         ...prev,
@@ -388,6 +390,7 @@ export default function TripDetailPage() {
       file,
       cropData
     );
+    track("location_photo_uploaded");
     setLocations((prev) =>
       prev.map((loc) => (loc.id === locationId ? updated : loc))
     );
@@ -491,6 +494,7 @@ export default function TripDetailPage() {
   async function handleDeleteLocation(locationId: string) {
     try {
       await api.locations.delete(tripId, locationId);
+      track("location_deleted");
       setLocations((prev) => prev.filter((loc) => loc.id !== locationId));
       fetchItinerary(); // Itinerary embeds LocationSummary; refetch so removed location is updated.
     } catch (err) {
@@ -523,6 +527,7 @@ export default function TripDetailPage() {
   // popup's inline `deleteError` state picks up the rejection.
   async function handleMapDelete(locationId: string) {
     await api.locations.delete(tripId, locationId);
+    track("location_deleted");
     setLocations((prev) => prev.filter((loc) => loc.id !== locationId));
     // Fire-and-forget refresh: the delete already succeeded, so a failure
     // in the itinerary refetch shouldn't surface as an unhandled rejection.
@@ -547,6 +552,7 @@ export default function TripDetailPage() {
         const result = await api.bookings.upsert(tripId, locationId, {
           status: "pending",
         });
+        track("booking_saved", { status: result.status });
         syncLocationSummary(locationId, () => ({
           requires_booking: "yes",
           booking: {
@@ -567,6 +573,7 @@ export default function TripDetailPage() {
         const result = await api.bookings.upsert(tripId, locationId, {
           status: "confirmed",
         });
+        track("booking_saved", { status: result.status });
         syncLocationSummary(locationId, () => ({
           requires_booking: "yes_done",
           booking: {
@@ -587,6 +594,9 @@ export default function TripDetailPage() {
         // existed) and resets requires_booking atomically, so any rejection
         // is a real failure and falls through to the rollback below.
         await api.bookings.delete(tripId, locationId);
+        track("booking_cleared", {
+          status: previousBooking?.status ?? undefined,
+        });
         syncLocationSummary(locationId, () => ({
           requires_booking: "no",
           booking: undefined,
@@ -621,6 +631,7 @@ export default function TripDetailPage() {
       locationId,
       data as UpsertBookingBody
     );
+    track("booking_saved", { status: result.status });
     // Sync the booking summary into the itinerary tree
     syncLocationSummary(locationId, () => ({
       requires_booking: result.status === "confirmed" ? "yes_done" : "yes",

@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
+import { track } from "@/lib/analytics";
 import { safeHttpUrl } from "@/lib/safe-url";
 import { SHARE_VISIBILITY_SUMMARY } from "@/lib/share-visibility";
 
@@ -97,6 +98,7 @@ export function ShareTripDialog({
     setError(null);
     try {
       const link = await api.members.createInvitation(tripId);
+      track("invite_link_created");
       setActiveLink(link);
       setLinkCopied(false);
     } catch {
@@ -109,6 +111,7 @@ export function ShareTripDialog({
   async function handleCopyLink(url: string) {
     try {
       await navigator.clipboard.writeText(url);
+      track("invite_link_copied");
       setLinkCopied(true);
       setTimeout(() => setLinkCopied(false), 2000);
     } catch {
@@ -120,6 +123,7 @@ export function ShareTripDialog({
     if (!activeLink) return;
     try {
       await api.members.revokeInvitation(tripId, activeLink.id);
+      track("invite_link_revoked");
       setActiveLink(null);
     } catch {
       setError("Failed to revoke invite link");
@@ -130,6 +134,7 @@ export function ShareTripDialog({
   async function handleRemoveMember(memberId: string) {
     try {
       await api.members.removeMember(tripId, memberId);
+      track("member_removed");
       setMembers((prev) => prev.filter((m) => m.id !== memberId));
     } catch {
       setError("Failed to remove member");
@@ -142,6 +147,7 @@ export function ShareTripDialog({
     setError(null);
     try {
       const result = await api.sharing.createShare(tripId);
+      track("share_link_enabled");
       setShare(result);
     } catch {
       setError("Failed to enable sharing");
@@ -155,6 +161,7 @@ export function ShareTripDialog({
     setError(null);
     try {
       await api.sharing.revokeShare(tripId);
+      track("share_link_disabled");
       setShare(null);
     } catch {
       setError("Failed to disable sharing");
@@ -167,6 +174,7 @@ export function ShareTripDialog({
     if (!share) return;
     try {
       await navigator.clipboard.writeText(share.share_url);
+      track("share_link_copied");
       setShareCopied(true);
       setTimeout(() => setShareCopied(false), 2000);
     } catch {
@@ -228,7 +236,7 @@ export function ShareTripDialog({
                       </span>
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-foreground">
+                      <p className="ph-mask truncate text-sm font-medium text-foreground">
                         {member.email || "Unknown"}
                       </p>
                     </div>
@@ -249,7 +257,7 @@ export function ShareTripDialog({
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="h-6 w-6 shrink-0 touch-target text-muted-foreground/60 transition-colors hover-hover:hover:text-destructive"
+                            className="ph-no-capture h-6 w-6 shrink-0 touch-target text-muted-foreground/60 transition-colors hover-hover:hover:text-destructive"
                             aria-label={`Remove ${member.email || "member"}`}
                           >
                             <Trash2 size={13} />
@@ -299,7 +307,7 @@ export function ShareTripDialog({
                         "border border-brand/15"
                       )}
                     >
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground/80">
+                      <span className="ph-no-capture ph-mask min-w-0 flex-1 truncate font-mono text-xs text-foreground/80">
                         {activeLink.invite_url}
                       </span>
                       <button
@@ -398,7 +406,7 @@ export function ShareTripDialog({
                         "border border-border/60"
                       )}
                     >
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground/80">
+                      <span className="ph-no-capture ph-mask min-w-0 flex-1 truncate font-mono text-xs text-foreground/80">
                         {share.share_url}
                       </span>
                       <button
@@ -440,7 +448,7 @@ export function ShareTripDialog({
                             href={safeHttpUrl(share.share_url)!}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="touch-target rounded text-[11px] font-medium text-brand underline-offset-2 hover-hover:hover:underline"
+                            className="ph-no-capture ph-mask touch-target rounded text-[11px] font-medium text-brand underline-offset-2 hover-hover:hover:underline"
                           >
                             See what recipients see
                           </a>

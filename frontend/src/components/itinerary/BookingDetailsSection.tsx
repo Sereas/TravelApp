@@ -278,7 +278,7 @@ function BookedByPicker({
           )}
         >
           <User size={compact ? 12 : 14} className="shrink-0 opacity-50" />
-          <span className="min-w-0 flex-1 truncate text-left">
+          <span className="ph-mask min-w-0 flex-1 truncate text-left">
             {displayLabel ?? "Select..."}
           </span>
           <ChevronDown
@@ -306,7 +306,7 @@ function BookedByPicker({
                     setOpen(false);
                   }}
                   className={cn(
-                    "w-full rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-muted/60",
+                    "ph-mask w-full rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-muted/60",
                     value.member_id === member.id && "bg-muted/40 font-medium"
                   )}
                 >
@@ -1103,7 +1103,7 @@ export function BookingDetailsSection({
                   "group-hover/booking:bg-booking-pending-border/20"
               )}
             >
-              <span className="font-mono text-[10px] font-medium tracking-tight opacity-70">
+              <span className="ph-mask font-mono text-[10px] font-medium tracking-tight opacity-70">
                 {merged.confirmation_code}
               </span>
               {canEdit && (

@@ -445,7 +445,7 @@ async def import_google_list(
     the quota runs out mid-import the places already resolved are still saved
     and the response carries ``quota_exhausted=true``.
     """
-    ensure_google_allowed(get_settings(), "list_import")
+    ensure_google_allowed(get_settings(), "list_import", user_id)
     await run_in_threadpool(_ensure_resource_chain, supabase, trip_id, user_id)
 
     if places_client is None:
@@ -622,7 +622,7 @@ async def import_google_list_stream(
     """
     # Pre-stream checks (return proper HTTP errors, not SSE events)
     settings = get_settings()
-    ensure_google_allowed(settings, "list_import")
+    ensure_google_allowed(settings, "list_import", user_id)
     await run_in_threadpool(_ensure_resource_chain, supabase, trip_id, user_id)
 
     if places_client is None:

@@ -510,3 +510,72 @@ async def test_photo_warm_reserves_place_photo_and_skips_fetch_when_refused():
     pc.fetch_photo_bytes.assert_not_called()
     complete = next(e for e in events if isinstance(e, ImportComplete))
     assert len(complete.inserted) == 1  # place still saved
+
+
+@pytest.mark.asyncio
+async def test_import_complete_emits_list_import_finished(fake_posthog):
+    """Analytics: counts, quota flag and duration; never the URL, names or email."""
+    trip_id = str(uuid4())
+    user_id = str(uuid4())
+    places = [_FakePlace("Louvre", 48.86, 2.33), _FakePlace("Eiffel Tower", 48.85, 2.29)]
+    resolutions = {
+        "Louvre": _fake_resolved("Louvre Museum", "gp_louvre"),
+        "Eiffel Tower": _fake_resolved("Eiffel Tower", "gp_eiffel"),
+    }
+    sb, _ = _make_supabase(trip_id, existing_place_ids=["gp_louvre"])
+    pc = _make_places_client(resolutions)
+
+    async def _fake_extract(url):
+        return places
+
+    with patch("backend.app.services.google_list_import.GoogleListScraper") as MockScraper:
+        MockScraper.return_value.extract_places = _fake_extract
+        await _collect(
+            import_google_list_iter(
+                sb,
+                pc,
+                reserve=_ok_reserve,
+                trip_id=trip_id,
+                user_id=user_id,
+                user_email="secret@test.com",
+                url="https://maps.app.goo.gl/SECRETLIST",
+            )
+        )
+
+    (ev,) = [e for e in fake_posthog.events if e["event"] == "list_import_finished"]
+    assert ev["distinct_id"] == user_id
+    p = ev["properties"]
+    assert p["scraped_count"] == 2
+    assert p["imported_count"] == 1
+    assert p["skipped_count"] == 1
+    assert p["quota_exhausted"] is False
+    assert p["trip_id"] == trip_id
+    assert isinstance(p["duration_ms"], float)
+    dump = repr(ev)
+    assert "SECRETLIST" not in dump and "secret@test.com" not in dump and "Louvre" not in dump
+
+
+@pytest.mark.asyncio
+async def test_import_analytics_failure_does_not_break_import(fake_posthog):
+    fake_posthog.raise_on_capture = True
+    trip_id = str(uuid4())
+    sb, _ = _make_supabase(trip_id)
+    pc = _make_places_client({"A": _fake_resolved("A", "gp_a")})
+
+    async def _fake_extract(url):
+        return [_FakePlace("A", 1.0, 2.0)]
+
+    with patch("backend.app.services.google_list_import.GoogleListScraper") as MockScraper:
+        MockScraper.return_value.extract_places = _fake_extract
+        events = await _collect(
+            import_google_list_iter(
+                sb,
+                pc,
+                reserve=_ok_reserve,
+                trip_id=trip_id,
+                user_id=str(uuid4()),
+                user_email=None,
+                url="https://maps.google.com/x",
+            )
+        )
+    assert any(isinstance(e, ImportComplete) for e in events)

@@ -20,6 +20,7 @@ import type {
 import { useAutocomplete } from "@/features/locations/useAutocomplete";
 import { cn } from "@/lib/utils";
 import { api, type Location } from "@/lib/api";
+import { track } from "@/lib/analytics";
 import { CATEGORY_OPTIONS } from "@/lib/location-constants";
 import { Check, Link2, Loader2, Search } from "lucide-react";
 
@@ -150,6 +151,8 @@ export function AddLocationsToOptionDialog({
   const [dropdownDismissed, setDropdownDismissed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const openRef = useRef(false);
+  // How the currently resolved place was found (for analytics).
+  const resolvedViaRef = useRef<"autocomplete" | "url_paste">("autocomplete");
   openRef.current = open;
 
   const trimmed = search.trim();
@@ -309,6 +312,7 @@ export function AddLocationsToOptionDialog({
           session_token: token ?? undefined,
         });
         if (!openRef.current) return;
+        resolvedViaRef.current = "autocomplete";
         setResolved(place as ResolvedPlace);
         setCategory(place.suggested_category ?? "Other");
         setSearch(item.mainText);
@@ -335,6 +339,7 @@ export function AddLocationsToOptionDialog({
         google_link: trimmed,
       });
       if (!openRef.current) return;
+      resolvedViaRef.current = "url_paste";
       setResolved(place as ResolvedPlace);
       setCategory(place.suggested_category ?? "Other");
     } catch (err) {
@@ -378,6 +383,12 @@ export function AddLocationsToOptionDialog({
         google_place_id: resolved.google_place_id,
         google_source_type: "manual_url",
         photo_resource_name: resolved.photo_resource_name,
+      });
+      track("location_added", {
+        surface: "itinerary_dialog",
+        input: resolvedViaRef.current,
+        category,
+        has_place_id: !!resolved.google_place_id,
       });
       if (!openRef.current) return;
       onLocationCreated?.(location);

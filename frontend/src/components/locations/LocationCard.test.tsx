@@ -193,6 +193,13 @@ describe("LocationCard", () => {
     expect(noteEl).toBeInTheDocument();
   });
 
+  it("masks the note in session replay", () => {
+    render(
+      <LocationCard id="1" name="Louvre" note="Book tickets in advance" />
+    );
+    expect(screen.getByText("Book tickets in advance")).toHaveClass("ph-mask");
+  });
+
   it("clamps long notes to 2 lines on front face", () => {
     const longNote =
       "This is a very long note that exceeds the character threshold so it gets collapsed by default and the user can expand it to read the full content.";

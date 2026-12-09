@@ -73,6 +73,8 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   productionBrowserSourceMaps: false,
+  // PostHog endpoints end in a slash (/ingest/e/); do not redirect them.
+  skipTrailingSlashRedirect: true,
   async headers() {
     return [
       { source: "/:path*", headers: baseHeaders },

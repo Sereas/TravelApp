@@ -3,8 +3,10 @@ import {
   requestUpload,
   getAccessToken,
   ApiError,
-  API_BASE,
+  fetchReporting,
+  reportApiFailure,
 } from "./transport";
+import { getTracingHeaders } from "@/lib/analytics";
 import type {
   Location,
   LocationWriteBody,
@@ -66,26 +68,36 @@ export const importGoogleListStream = async (
   signal?: AbortSignal
 ): Promise<void> => {
   const token = await getAccessToken();
-  const res = await fetch(
-    `${API_BASE}/api/v1/trips/${tripId}/locations/import-google-list-stream`,
+  const path = `/api/v1/trips/${tripId}/locations/import-google-list-stream`;
+  const res = await fetchReporting(
+    path,
     {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...getTracingHeaders(),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(body),
       signal,
-    }
+    },
+    "POST"
   );
 
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({ detail: "Import failed" }));
-    throw new ApiError(
+    const error = new ApiError(
       errBody.detail || `HTTP ${res.status}`,
       res.status,
       errBody.detail
     );
+    reportApiFailure({
+      method: "POST",
+      path,
+      status: res.status,
+      code: error.code,
+    });
+    throw error;
   }
 
   if (!res.body) {

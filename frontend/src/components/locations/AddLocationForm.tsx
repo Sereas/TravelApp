@@ -17,6 +17,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { track } from "@/lib/analytics";
 import { api, type Location } from "@/lib/api";
 import {
   REQUIRES_BOOKING_OPTIONS,
@@ -249,6 +250,16 @@ export function AddLocationForm({
         working_hours: workingHours || null,
         requires_booking: requiresBooking || null,
         category: category || null,
+      });
+      track("location_added", {
+        surface: "places_tab",
+        input: initialPrefill
+          ? "autocomplete"
+          : googlePlaceId
+            ? "url_paste"
+            : "manual",
+        category: category || undefined,
+        has_place_id: !!googlePlaceId,
       });
       onAdded(location, scheduleDayId || null);
     } catch (err) {
