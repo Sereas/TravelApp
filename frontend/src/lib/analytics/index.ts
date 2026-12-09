@@ -29,6 +29,7 @@ export interface EventMap {
     status: number;
     code?: string;
   };
+  page_not_found: { path: string };
   // Explicit events (design section 2.5)
   trip_created: { has_dates: boolean; duration_days?: number };
   trip_deleted: undefined;
@@ -181,10 +182,34 @@ export function getTracingHeaders(): Record<string, string> {
 }
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-const TOKEN_SEGMENT = /\/(shared|invitations)\/[^/?#]+/g;
+// API paths use /shared/ and /invitations/; page paths use /shared/ and /invite/.
+const TOKEN_SEGMENT = /\/(shared|invitations|invite)\/[^/?#]+/g;
 
 /** `/api/v1/trips/<uuid>` -> `/api/v1/trips/{id}`; tokens -> `{token}`. */
 export function routeTemplate(path: string): string {
   const noQuery = path.split(/[?#]/)[0];
   return noQuery.replace(TOKEN_SEGMENT, "/$1/{token}").replace(UUID, "{id}");
+}
+
+const NOT_FOUND_SECTIONS = new Set([
+  "trips",
+  "shared",
+  "invite",
+  "login",
+  "auth",
+]);
+
+/**
+ * A 404 path is whatever the visitor typed or pasted, so analytics gets only
+ * its shape: a known top-level section, `{id}`/`{token}` placeholders, and `*`
+ * for every other segment (`/invite/<token>/x` -> `/invite/{token}/*`).
+ * Anything outside the app's sections is `/(other)`.
+ */
+export function notFoundPath(pathname: string): string {
+  const [, section, ...rest] = routeTemplate(pathname).split("/");
+  if (!section || !NOT_FOUND_SECTIONS.has(section)) return "/(other)";
+  const shaped = rest.map((seg) =>
+    seg === "{id}" || seg === "{token}" ? seg : "*"
+  );
+  return ["", section, ...shaped].join("/");
 }

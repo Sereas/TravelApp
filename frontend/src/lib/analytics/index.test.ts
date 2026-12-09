@@ -174,6 +174,9 @@ describe("routeTemplate", () => {
       "/api/v1/invitations/abcDEF123/accept",
       "/api/v1/invitations/{token}/accept",
     ],
+    // Frontend page paths (page_not_found) carry invite tokens too.
+    ["/invite/abcDEF123/extra", "/invite/{token}/extra"],
+    ["/shared/SECRETtok/nope", "/shared/{token}/nope"],
     [`/api/v1/trips/${uuid}?include=1#f`, "/api/v1/trips/{id}"],
     ["/api/v1/trips", "/api/v1/trips"],
     [`/api/v1/trips/${uuid.toUpperCase()}`, "/api/v1/trips/{id}"],

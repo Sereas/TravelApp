@@ -1,3 +1,6 @@
+import { withPostHogConfig } from "@posthog/nextjs-config";
+import { posthogSourcemapOptions } from "./posthog-sourcemaps.mjs";
+
 const isProd = process.env.NODE_ENV === "production";
 
 /** Returns the origin ("scheme://host[:port]") of a URL string, or null. */
@@ -72,6 +75,8 @@ const baseHeaders = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Stays false; the PostHog plugin below turns it on (and deletes the maps
+  // after upload) only for Vercel production builds with credentials.
   productionBrowserSourceMaps: false,
   // PostHog endpoints end in a slash (/ingest/e/); do not redirect them.
   skipTrailingSlashRedirect: true,
@@ -92,4 +97,10 @@ const nextConfig = {
   },
 };
 
-export default nextConfig;
+// Source maps go to PostHog error tracking, never to the public. null (local,
+// CI, preview) leaves the config exactly as defined above.
+const sourcemapOptions = posthogSourcemapOptions(process.env);
+
+export default sourcemapOptions
+  ? withPostHogConfig(nextConfig, sourcemapOptions)
+  : nextConfig;
