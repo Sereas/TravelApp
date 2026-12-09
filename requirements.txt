@@ -32,7 +32,7 @@ slowapi>=0.1.9
 
 # Testing
 pytest>=9.0.2
-pytest-asyncio>=1.3.0
+pytest-asyncio>=1.5.0
 
 # Browser automation (Google list scraping). Pip installs the driver only; browsers
 # are separate. After pip install -r requirements.txt, run once per machine/venv:
