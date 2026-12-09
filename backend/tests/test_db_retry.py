@@ -200,7 +200,14 @@ def test_retry_survives_real_postgrest_filter_chain():
     """Filters return the same builder, so the patched execute is still the one called."""
     calls, handler = _drop_first_request()
     client = InstrumentedClient(SimpleNamespace(table=_real_postgrest_client(handler).from_))
-    result = client.table("trips").select("id").eq("id", 1).order("id").limit(5).execute()
+    result = (
+        client.table("trips")
+        .select("trip_id")
+        .eq("trip_id", "t1")
+        .order("trip_id")
+        .limit(5)
+        .execute()
+    )
     assert result.data == [{"id": 1}]
     assert calls["n"] == 2
 
