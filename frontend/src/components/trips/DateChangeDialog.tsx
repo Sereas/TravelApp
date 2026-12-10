@@ -218,14 +218,14 @@ export function DateChangeDialog({
               <button
                 type="button"
                 onClick={() => setAll("keep")}
-                className="rounded-full border border-brand/20 bg-brand/5 px-2.5 py-0.5 text-[10px] font-semibold text-brand transition-colors hover:bg-brand/10"
+                className="rounded-full border border-brand/20 bg-brand/5 px-2.5 py-0.5 text-3xs font-semibold text-brand transition-colors hover:bg-brand/10"
               >
                 Keep all
               </button>
               <button
                 type="button"
                 onClick={() => setAll("delete")}
-                className="rounded-full border border-destructive/20 bg-destructive/5 px-2.5 py-0.5 text-[10px] font-semibold text-destructive transition-colors hover:bg-destructive/10"
+                className="rounded-full border border-destructive/20 bg-destructive/5 px-2.5 py-0.5 text-3xs font-semibold text-destructive transition-colors hover:bg-destructive/10"
               >
                 Delete all
               </button>
@@ -273,7 +273,7 @@ export function DateChangeDialog({
                       )}
                     </div>
                     {/* Two-button segmented toggle — user clicks the action they want */}
-                    <div className="flex shrink-0 overflow-hidden rounded-full border border-border/50 text-[10px] font-semibold">
+                    <div className="flex shrink-0 overflow-hidden rounded-full border border-border/50 text-3xs font-semibold">
                       <button
                         type="button"
                         onClick={() =>
@@ -282,7 +282,7 @@ export function DateChangeDialog({
                         className={cn(
                           "px-2.5 py-1 transition-colors",
                           isKeep
-                            ? "bg-brand text-white"
+                            ? "bg-brand text-brand-foreground"
                             : "bg-transparent text-muted-foreground hover:bg-muted"
                         )}
                       >
@@ -296,7 +296,7 @@ export function DateChangeDialog({
                         className={cn(
                           "px-2.5 py-1 transition-colors",
                           !isKeep
-                            ? "bg-destructive text-white"
+                            ? "bg-destructive text-destructive-foreground"
                             : "bg-transparent text-muted-foreground hover:bg-muted"
                         )}
                       >

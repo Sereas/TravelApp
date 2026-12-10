@@ -34,7 +34,7 @@ export function EmptyLocationsCTA({
       <div className="mt-8 grid w-full max-w-2xl grid-cols-1 gap-4 sm:grid-cols-3">
         {/* Paste a Link — recommended */}
         <div className="relative flex flex-col items-center rounded-2xl border border-border bg-card px-5 pb-5 pt-8 shadow-sm">
-          <span className="absolute -top-3 rounded-full bg-primary px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+          <span className="absolute -top-3 rounded-full bg-primary px-3 py-0.5 text-3xs font-bold uppercase tracking-wider text-primary-foreground">
             Recommended
           </span>
           <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
@@ -48,7 +48,7 @@ export function EmptyLocationsCTA({
           <button
             type="button"
             onClick={() => onStartAddingLocation?.({ mode: "link-entry" })}
-            className="mt-4 w-full rounded-full bg-primary px-5 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:bg-primary-strong hover:shadow-md"
+            className="mt-4 w-full rounded-full bg-primary px-5 py-2 text-sm font-semibold text-primary-foreground shadow-sm transition-all hover:bg-primary-strong hover:shadow-md"
           >
             Paste Link
           </button>

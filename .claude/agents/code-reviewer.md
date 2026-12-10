@@ -241,6 +241,12 @@ Flag immediately if any of these appear:
 - Optimistic updates: patch local state first, rollback on error (see `handleSaveOptionDetails` in `useItineraryState.ts`)
 - No `"use client"` on components that don't need it; check parent components before adding
 
+### Frontend — Design Tokens (from CLAUDE.md, HIGH)
+
+- Flag any colour, font size, radius or shadow typed into a component: hex, `rgb()`, `hsl(<number>)`, Tailwind palette classes (`bg-slate-100`), `text-white`/`bg-black`, arbitrary values (`text-[11px]`, `bg-[#fff]`, `rounded-[5px]`, `shadow-[…]`), literal `fontSize`/`borderRadius` or named colours in `style`.
+- The fix is a token class, or `tokenColor()` from `@/lib/design-tokens`; a missing token goes in `:root` of `frontend/src/app/globals.css`, never in `tailwind.config.ts`.
+- Flag any new `eslint-disable` of `design-tokens/no-hardcoded-values` unless it is a third-party brand mark in its own file with a reason.
+
 ### Test Commands
 
 ```bash

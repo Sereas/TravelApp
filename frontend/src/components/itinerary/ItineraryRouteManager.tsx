@@ -221,7 +221,7 @@ export function ItineraryRouteManager({
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-5 px-1.5 text-[10px]"
+                        className="h-5 px-1.5 text-3xs"
                         onClick={() =>
                           onRetryRouteMetrics(
                             day.id,
@@ -317,7 +317,7 @@ export function ItineraryRouteManager({
                                 size={9}
                                 className="shrink-0 text-muted-foreground/50"
                               />
-                              <span className="text-[11px] text-muted-foreground">
+                              <span className="text-2xs text-muted-foreground">
                                 {segment.duration_seconds != null
                                   ? formatDuration(segment.duration_seconds)
                                   : "--"}
@@ -342,7 +342,7 @@ export function ItineraryRouteManager({
                                 size={9}
                                 className="shrink-0 text-muted-foreground/50"
                               />
-                              <span className="text-[11px] text-muted-foreground/50">
+                              <span className="text-2xs text-muted-foreground/50">
                                 -- min / -- km
                               </span>
                             </div>
@@ -398,7 +398,7 @@ export function RouteBuilderToolbar({
   if (builderMode === null) return null;
 
   return (
-    <div className="sticky bottom-0 z-10 -mx-6 -mb-6 rounded-b-lg border-t border-brand/15 bg-card/95 px-5 py-2.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur-sm">
+    <div className="sticky bottom-0 z-10 -mx-6 -mb-6 rounded-b-lg border-t border-brand/15 bg-card/95 px-5 py-2.5 shadow-up backdrop-blur-sm">
       <div className="flex items-center gap-2">
         {/* Transport mode pills */}
         <div
@@ -417,9 +417,9 @@ export function RouteBuilderToolbar({
                 aria-checked={selected}
                 onClick={() => onSetTransport(mode.key as TransportMode)}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-2xs font-medium transition-colors",
                   selected
-                    ? "bg-brand text-white"
+                    ? "bg-brand text-brand-foreground"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground"
                 )}
               >
@@ -434,7 +434,7 @@ export function RouteBuilderToolbar({
         <div className="h-4 w-px bg-border/60" />
 
         {/* Stop count */}
-        <span className="text-[11px] font-medium text-muted-foreground">
+        <span className="text-2xs font-medium text-muted-foreground">
           {pickIds.length} {pickIds.length === 1 ? "stop" : "stops"}
         </span>
 
@@ -446,7 +446,7 @@ export function RouteBuilderToolbar({
           type="button"
           onClick={onCancelBuilder}
           disabled={saving}
-          className="rounded px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+          className="rounded px-2 py-1 text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
         >
           Cancel
         </button>
@@ -454,7 +454,7 @@ export function RouteBuilderToolbar({
         {/* Create / Update */}
         <Button
           size="sm"
-          className="h-7 gap-1 text-[11px]"
+          className="h-7 gap-1 text-2xs"
           disabled={pickIds.length < 2 || saving}
           onClick={onSave}
         >

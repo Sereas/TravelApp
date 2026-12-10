@@ -1103,7 +1103,7 @@ export function BookingDetailsSection({
                   "group-hover/booking:bg-booking-pending-border/20"
               )}
             >
-              <span className="ph-mask font-mono text-[10px] font-medium tracking-tight opacity-70">
+              <span className="ph-mask font-mono text-3xs font-medium tracking-tight opacity-70">
                 {merged.confirmation_code}
               </span>
               {canEdit && (
@@ -1127,7 +1127,7 @@ export function BookingDetailsSection({
   );
 
   const labelClass =
-    "mb-1 flex items-center gap-1 text-[11px] font-medium text-muted-foreground";
+    "mb-1 flex items-center gap-1 text-2xs font-medium text-muted-foreground";
 
   /* ---- Edit mode — compact, visually structured ---- */
   return (
@@ -1150,7 +1150,7 @@ export function BookingDetailsSection({
       <div className="flex items-center justify-between px-3 py-2">
         <div className="flex items-center gap-2">
           <Ticket size={12} className="text-muted-foreground/60" />
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
             Booking details
           </span>
           {saving && (
@@ -1209,7 +1209,7 @@ export function BookingDetailsSection({
           {merged.booking_date_end != null || showEndDate ? (
             <div className="shrink-0">
               <label className={labelClass}>
-                <span className="text-[11px]">&rarr;</span>
+                <span className="text-2xs">&rarr;</span>
                 End date
               </label>
               <BookingDatePicker
@@ -1241,7 +1241,7 @@ export function BookingDetailsSection({
               <button
                 type="button"
                 onClick={() => setShowEndDate(true)}
-                className="mb-0.5 self-end text-[11px] text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+                className="mb-0.5 self-end text-2xs text-muted-foreground/50 transition-colors hover:text-muted-foreground"
                 aria-label="Add end date for a date range"
               >
                 + range
@@ -1300,7 +1300,7 @@ export function BookingDetailsSection({
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="inline-flex h-8 items-center gap-0.5 rounded-l-md border border-border/60 bg-muted/30 px-2 text-[11px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted/60 focus-visible:border-brand/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/20"
+                    className="inline-flex h-8 items-center gap-0.5 rounded-l-md border border-border/60 bg-muted/30 px-2 text-2xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-muted/60 focus-visible:border-brand/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/20"
                   >
                     {editCurrency}
                     <ChevronDown size={9} className="opacity-40" />
@@ -1403,7 +1403,7 @@ export function BookingDetailsSection({
           </div>
           <div className="shrink-0">
             <label className={labelClass}>
-              <span className="text-[11px] font-semibold">#</span>
+              <span className="text-2xs font-semibold">#</span>
               Confirmation
             </label>
             <div className="flex w-[16ch] items-center gap-0.5">

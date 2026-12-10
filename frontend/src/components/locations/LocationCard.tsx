@@ -91,7 +91,7 @@ function BookingBadge({ status }: { status: string }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider backdrop-blur-sm",
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-3xs font-bold uppercase tracking-wider backdrop-blur-sm",
         isBooked
           ? "bg-booking-done-bg/90 text-booking-done-text"
           : "bg-booking-pending-bg/90 text-booking-pending-text"
@@ -374,7 +374,7 @@ function InlineEditableField({
           )}
         </div>
         {editState.error && (
-          <p role="alert" className="text-[10px] font-medium text-destructive">
+          <p role="alert" className="text-3xs font-medium text-destructive">
             {editState.error}
           </p>
         )}
@@ -610,13 +610,13 @@ export function LocationCard({
                   />
                 )}
                 {showAttribution && (
-                  <div className="absolute bottom-0 right-0 bg-black/50 px-1.5 py-0.5 text-[10px] leading-tight text-white/80">
+                  <div className="absolute bottom-0 right-0 bg-scrim/50 px-1.5 py-0.5 text-3xs leading-tight text-scrim-foreground/80">
                     {safeAttributionUri ? (
                       <a
                         href={safeAttributionUri}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="hover:text-white"
+                        className="hover:text-scrim-foreground"
                       >
                         {attribution_name}
                       </a>
@@ -652,7 +652,7 @@ export function LocationCard({
             {/* Overlaid badges */}
             <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center gap-1.5">
               {eCategory && (
-                <span className="whitespace-nowrap rounded-full bg-white/90 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-foreground backdrop-blur-sm">
+                <span className="whitespace-nowrap rounded-full bg-card/90 px-2.5 py-0.5 text-3xs font-bold uppercase tracking-wider text-foreground backdrop-blur-sm">
                   {eCategory}
                 </span>
               )}
@@ -667,7 +667,7 @@ export function LocationCard({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="touch-target h-7 w-7 shrink-0 rounded-full bg-black/20 text-white backdrop-blur-sm transition-opacity hover:bg-black/40 hover:text-white hover-hover:opacity-0 hover-hover:group-hover:opacity-100 hover-none:opacity-100"
+                  className="touch-target h-7 w-7 shrink-0 rounded-full bg-scrim/20 text-scrim-foreground backdrop-blur-sm transition-opacity hover:bg-scrim/40 hover:text-scrim-foreground hover-hover:opacity-0 hover-hover:group-hover:opacity-100 hover-none:opacity-100"
                   aria-label="Upload photo"
                   onClick={() => setPhotoDialogOpen(true)}
                 >
@@ -683,7 +683,7 @@ export function LocationCard({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="touch-target h-7 w-7 shrink-0 rounded-full bg-black/20 text-white backdrop-blur-sm transition-opacity hover:bg-red-600/80 hover:text-white hover-hover:opacity-0 hover-hover:group-hover:opacity-100 hover-none:opacity-100"
+                    className="touch-target h-7 w-7 shrink-0 rounded-full bg-scrim/20 text-scrim-foreground backdrop-blur-sm transition-opacity hover:bg-destructive/80 hover:text-scrim-foreground hover-hover:opacity-0 hover-hover:group-hover:opacity-100 hover-none:opacity-100"
                     aria-label="Delete location"
                     onClick={() => onDelete?.()}
                   >
@@ -701,7 +701,7 @@ export function LocationCard({
 
           {/* Front content — min-h ensures grid cards align */}
           <div className="flex min-h-[140px] flex-1 flex-col px-3.5 pb-3 pt-3">
-            <h3 className="text-[15px] font-semibold leading-snug tracking-tight text-foreground">
+            <h3 className="text-md font-semibold leading-snug tracking-tight text-foreground">
               {eName}
             </h3>
 
@@ -768,7 +768,7 @@ export function LocationCard({
                         e.stopPropagation();
                         setNoteExpanded((prev) => !prev);
                       }}
-                      className="mt-0.5 text-[10px] font-medium text-primary/70 transition-colors hover:text-primary"
+                      className="mt-0.5 text-3xs font-medium text-primary/70 transition-colors hover:text-primary"
                     >
                       {noteExpanded ? "Show less" : "Show more"}
                     </button>
@@ -793,14 +793,14 @@ export function LocationCard({
             <div className="mt-3 flex shrink-0 flex-col gap-1 border-t border-border pt-2">
               <div className="flex items-center justify-between gap-2">
                 {/* Scheduled status */}
-                <div className="flex min-w-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap">
+                <div className="flex min-w-0 items-center gap-1 text-2xs font-semibold uppercase tracking-wide whitespace-nowrap">
                   {!readOnly && canSchedule ? (
                     <Popover open={scheduleOpen} onOpenChange={setScheduleOpen}>
                       <PopoverTrigger asChild>
                         <button
                           type="button"
                           className={cn(
-                            "inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide transition-colors",
+                            "inline-flex items-center gap-1 text-2xs font-semibold uppercase tracking-wide transition-colors",
                             inItinerary
                               ? "text-brand hover:text-brand-strong"
                               : "text-primary hover:text-primary-strong"
@@ -830,7 +830,7 @@ export function LocationCard({
                       >
                         {inItinerary && itineraryDayLabel && (
                           <>
-                            <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            <p className="px-2.5 pb-1 pt-1.5 text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
                               Currently in
                             </p>
                             <div className="px-2.5 pb-2 text-xs font-medium text-brand">
@@ -847,7 +847,7 @@ export function LocationCard({
                             <div className="mx-1.5 border-t border-border/40" />
                           </>
                         )}
-                        <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        <p className="px-2.5 pb-1 pt-1.5 text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
                           {inItinerary ? "Add to another day" : "Schedule to"}
                         </p>
                         <div className="flex max-h-52 flex-col overflow-y-auto">
@@ -891,7 +891,7 @@ export function LocationCard({
                     e.stopPropagation();
                     setFlipped(true);
                   }}
-                  className="touch-target inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-1 text-[10px] font-semibold text-primary transition-colors hover:border-primary/40 hover:bg-primary/10"
+                  className="touch-target inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-1 text-3xs font-semibold text-primary transition-colors hover:border-primary/40 hover:bg-primary/10"
                   aria-label="Show location details"
                 >
                   <Info size={11} />
@@ -1274,7 +1274,7 @@ export function LocationCard({
                   {editState.error && (
                     <p
                       role="alert"
-                      className="col-span-2 text-[10px] font-medium text-destructive"
+                      className="col-span-2 text-3xs font-medium text-destructive"
                     >
                       {editState.error}
                     </p>

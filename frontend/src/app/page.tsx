@@ -16,7 +16,7 @@ export default function HomePage() {
 
         <Link
           href="/login"
-          className="mt-10 inline-flex cursor-pointer items-center gap-2 rounded-full bg-primary px-8 py-3 text-base font-semibold text-white shadow-md transition-all duration-200 hover:bg-primary-strong hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+          className="mt-10 inline-flex cursor-pointer items-center gap-2 rounded-full bg-primary px-8 py-3 text-base font-semibold text-primary-foreground shadow-md transition-all duration-200 hover:bg-primary-strong hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
         >
           Get started
           <ArrowRight size={18} />

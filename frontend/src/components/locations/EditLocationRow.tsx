@@ -29,7 +29,7 @@ import {
 /* ── Shared field styling (matches AddLocationForm) ─────────── */
 
 const fieldLabel =
-  "text-[10px] font-semibold uppercase tracking-wider text-primary";
+  "text-3xs font-semibold uppercase tracking-wider text-primary";
 
 const fieldInput =
   "h-10 w-full rounded-full bg-secondary/80 px-3.5 text-sm text-foreground placeholder:text-muted-foreground/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 border border-transparent focus-visible:border-primary/20";
@@ -350,7 +350,7 @@ export function EditLocationRow({
             <button
               type="submit"
               disabled={saving}
-              className="rounded-full bg-primary px-7 py-2.5 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-full bg-primary px-7 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {saving ? "Saving…" : "Save Changes"}
             </button>

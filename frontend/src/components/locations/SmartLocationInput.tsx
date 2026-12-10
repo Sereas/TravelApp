@@ -343,7 +343,7 @@ export function SmartLocationInput({
   return (
     <div className="mb-6 flex items-center gap-2.5">
       <div className="relative flex flex-1 items-center gap-2 rounded-2xl border-2 border-primary/25 bg-primary/[0.04] px-3.5 transition-colors focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/20">
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-white">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
           <MapPin size={14} strokeWidth={2.5} />
         </div>
         <input
@@ -397,7 +397,7 @@ export function SmartLocationInput({
               transition={{ duration: 0.15 }}
               onClick={handleSubmit}
               disabled={resolving}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-white transition-colors hover:bg-primary-strong disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-colors hover:bg-primary-strong disabled:cursor-not-allowed disabled:opacity-50"
               aria-label="Add location"
             >
               <ArrowRight size={14} strokeWidth={2.5} />

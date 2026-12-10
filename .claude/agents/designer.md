@@ -175,7 +175,7 @@ Invoke the appropriate skill(s) based on the task type. You are the orchestrator
 #### Implementation Rules
 
 - Follow existing component patterns. Check `frontend/src/components/` for conventions.
-- Use the project's color tokens (CSS variables), not raw hex values.
+- Every colour, font size, radius and shadow comes from a token in `frontend/src/app/globals.css` (CLAUDE.md → "Design Token Rules"). No hex, palette classes (`bg-slate-100`, `text-white`) or arbitrary values (`text-[11px]`). A missing token is added to `:root` there, never typed in the component.
 - Use the project's existing UI primitives from `components/ui/` (shadcn/Radix).
 - Use `lucide-react` for icons (already a dependency).
 - Use `motion` (Framer Motion) for animations (already a dependency).
@@ -280,10 +280,11 @@ After the standard visual check, explicitly verify against the anti-patterns cat
 ### Key Files for Design Work
 - `frontend/DESIGN.md` — Design system documentation (READ FIRST)
 - `frontend/design-antipatterns/ANTIPATTERNS.md` — Anti-patterns catalog (CHECK BEFORE DESIGNING)
-- `frontend/src/lib/location-constants.ts` — Category colors, icons, gradients
+- `frontend/src/app/globals.css` — the only place design values live (colour, font-size and shadow tokens)
+- `frontend/src/lib/location-constants.ts` — Category icons and the class names of their colour tokens
 - `frontend/src/lib/read-only-context.ts` — Read-only mode context (shared trips)
 - `frontend/src/features/itinerary/useItineraryState.ts` — Central itinerary state hook
-- `frontend/tailwind.config.ts` — Tailwind theme extensions and custom tokens
+- `frontend/tailwind.config.ts` — Tailwind theme extensions (colours, font sizes and shadows are read from `globals.css` via `tailwind.tokens.ts`)
 
 ### Shared View Constraint
 The shared trip page (`/shared/[token]`) must auto-inherit all main page UI via a single `TripView` component. Never duplicate UI between the main and shared views — use the read-only context to conditionally hide interactive elements.

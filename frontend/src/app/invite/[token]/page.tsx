@@ -122,7 +122,7 @@ export default function InvitePage() {
             <div className="mt-8 space-y-3">
               <Button
                 onClick={handleSignup}
-                className="w-full cursor-pointer rounded-full bg-primary px-8 py-2.5 font-semibold text-white shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md"
+                className="w-full cursor-pointer rounded-full bg-primary px-8 py-2.5 font-semibold text-primary-foreground shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md"
               >
                 Sign up to join
               </Button>

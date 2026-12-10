@@ -83,7 +83,7 @@ export function TripCard({
               trigger={
                 <button
                   type="button"
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-destructive text-white shadow-md transition-transform hover:scale-110"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-destructive text-destructive-foreground shadow-md transition-transform hover:scale-110"
                   aria-label={`Delete ${name}`}
                 >
                   <Trash2 size={15} />
@@ -101,7 +101,7 @@ export function TripCard({
 
       {/* Content */}
       <div className="p-4">
-        <h3 className="text-[15px] font-semibold leading-snug tracking-tight text-foreground">
+        <h3 className="text-md font-semibold leading-snug tracking-tight text-foreground">
           {name}
         </h3>
         <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -109,7 +109,7 @@ export function TripCard({
           <span className={hasDates ? "" : "italic"}>{dateDisplay}</span>
         </div>
         {role === "editor" && (
-          <div className="mt-1 text-[11px] font-medium text-brand/70">
+          <div className="mt-1 text-2xs font-medium text-brand/70">
             Shared with you
           </div>
         )}

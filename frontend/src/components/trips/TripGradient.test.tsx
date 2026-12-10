@@ -69,14 +69,15 @@ describe("TripGradient", () => {
     const { container } = render(<TripGradient name="Kyoto" />);
     const path = container.querySelector("path")!;
     expect(path.getAttribute("fill")).toBe("none");
-    expect(path.getAttribute("stroke")).toBeTruthy();
+    expect(path.getAttribute("style")).toMatch(/stroke:/);
   });
 
-  it("paths use colors from the palette", () => {
+  it("paths use the topo colour tokens", () => {
     const { container } = render(<TripGradient name="Bali" />);
     const path = container.querySelector("path")!;
-    const stroke = path.getAttribute("stroke")!;
-    expect(stroke).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(path.getAttribute("style")).toMatch(
+      /stroke: hsl\(var\(--topo-[1-8]-(inner|mid|outer)\)\)/
+    );
   });
 
   // Edge cases

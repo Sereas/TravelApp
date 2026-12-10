@@ -5,6 +5,7 @@ import { normalizeTimePeriod, type TimePeriod } from "@/lib/itinerary-derived";
 import type { RowMove } from "@/lib/itinerary-mutations";
 import { ItineraryLocationRow } from "@/components/itinerary/ItineraryLocationRow";
 import { cn } from "@/lib/utils";
+import { tokenColor } from "@/lib/design-tokens";
 import { Moon, Sun, Sunrise, Sunset } from "lucide-react";
 
 interface RouteInfo {
@@ -22,7 +23,7 @@ interface RouteInfo {
   };
   idx: number;
   color: {
-    hex: string;
+    token: string;
   };
 }
 
@@ -159,10 +160,10 @@ export function ItineraryDayTimeline({
 
     for (const info of routeInfos) {
       if (!top && info.idx > 0) {
-        top = info.color.hex;
+        top = tokenColor(info.color.token);
       }
       if (!bottom && info.idx < info.route.option_location_ids.length - 1) {
-        bottom = info.color.hex;
+        bottom = tokenColor(info.color.token);
       }
     }
 
@@ -208,8 +209,8 @@ export function ItineraryDayTimeline({
                 const pickSeq = pickIds.indexOf(optionLocation.id) + 1;
 
                 const connectors = connectorMap.get(optionLocation.id);
-                const topConnectorHex = connectors?.top ?? null;
-                const bottomConnectorHex = connectors?.bottom ?? null;
+                const topConnectorColor = connectors?.top ?? null;
+                const bottomConnectorColor = connectors?.bottom ?? null;
 
                 return (
                   <ItineraryLocationRow
@@ -222,8 +223,8 @@ export function ItineraryDayTimeline({
                     picking={picking}
                     pickSeq={pickSeq}
                     routeInfos={routeInfos}
-                    topConnectorHex={topConnectorHex}
-                    bottomConnectorHex={bottomConnectorHex}
+                    topConnectorColor={topConnectorColor}
+                    bottomConnectorColor={bottomConnectorColor}
                     currentOptionId={currentOptionId}
                     dayId={dayId}
                     calculatingRouteId={calculatingRouteId}

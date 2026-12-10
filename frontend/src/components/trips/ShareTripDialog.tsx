@@ -212,7 +212,7 @@ export function ShareTripDialog({
 
             {/* ---- Section 1: Members ---- */}
             <div className="px-6 pb-4">
-              <h3 className="mb-2 text-[10px] font-bold tracking-wide text-muted-foreground">
+              <h3 className="mb-2 text-3xs font-bold tracking-wide text-muted-foreground">
                 Members
               </h3>
               <div className="space-y-px">
@@ -243,7 +243,7 @@ export function ShareTripDialog({
                     {/* Role badge */}
                     <span
                       className={cn(
-                        "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize leading-tight",
+                        "shrink-0 rounded-full px-2 py-0.5 text-3xs font-semibold capitalize leading-tight",
                         member.role === "owner"
                           ? "bg-brand-muted text-brand"
                           : "bg-muted text-muted-foreground"
@@ -292,7 +292,7 @@ export function ShareTripDialog({
                   <div className="flex h-5 w-5 items-center justify-center rounded-md bg-brand/10">
                     <LinkIcon size={11} className="text-brand" />
                   </div>
-                  <h3 className="text-[10px] font-bold tracking-wide text-brand">
+                  <h3 className="text-3xs font-bold tracking-wide text-brand">
                     Invite to collaborate
                   </h3>
                 </div>
@@ -338,7 +338,7 @@ export function ShareTripDialog({
                     </div>
                     {/* Meta row -- expiry + revoke integrated */}
                     <div className="mt-2 flex items-center justify-between px-0.5">
-                      <p className="text-[11px] text-muted-foreground/80">
+                      <p className="text-2xs text-muted-foreground/80">
                         Expires{" "}
                         {new Date(activeLink.expires_at).toLocaleDateString(
                           undefined,
@@ -349,7 +349,7 @@ export function ShareTripDialog({
                         trigger={
                           <button
                             type="button"
-                            className="touch-target rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground/70 transition-colors hover-hover:hover:text-destructive"
+                            className="touch-target rounded px-1.5 py-0.5 text-2xs font-medium text-muted-foreground/70 transition-colors hover-hover:hover:text-destructive"
                           >
                             Revoke
                           </button>
@@ -377,7 +377,7 @@ export function ShareTripDialog({
                       )}
                       Create invite link
                     </Button>
-                    <p className="mt-2 text-center text-[11px] text-muted-foreground/70">
+                    <p className="mt-2 text-center text-2xs text-muted-foreground/70">
                       Recipients join as editors. Link expires in 7 days.
                     </p>
                   </>
@@ -392,7 +392,7 @@ export function ShareTripDialog({
                   <div className="flex h-5 w-5 items-center justify-center rounded-md bg-muted">
                     <Globe size={11} className="text-muted-foreground" />
                   </div>
-                  <h3 className="text-[10px] font-bold tracking-wide text-muted-foreground">
+                  <h3 className="text-3xs font-bold tracking-wide text-muted-foreground">
                     Public view
                   </h3>
                 </div>
@@ -435,12 +435,12 @@ export function ShareTripDialog({
                         </span>
                       </button>
                     </div>
-                    <p className="mt-2 px-0.5 text-[11px] leading-snug text-muted-foreground/70">
+                    <p className="mt-2 px-0.5 text-2xs leading-snug text-muted-foreground/70">
                       {SHARE_VISIBILITY_SUMMARY}
                     </p>
                     <div className="mt-2 flex items-center justify-between px-0.5">
                       <div className="flex items-center gap-2">
-                        <p className="text-[11px] text-muted-foreground/70">
+                        <p className="text-2xs text-muted-foreground/70">
                           Read-only. No account needed.
                         </p>
                         {safeHttpUrl(share.share_url) && (
@@ -448,7 +448,7 @@ export function ShareTripDialog({
                             href={safeHttpUrl(share.share_url)!}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="ph-no-capture ph-mask touch-target rounded text-[11px] font-medium text-brand underline-offset-2 hover-hover:hover:underline"
+                            className="ph-no-capture ph-mask touch-target rounded text-2xs font-medium text-brand underline-offset-2 hover-hover:hover:underline"
                           >
                             See what recipients see
                           </a>
@@ -458,7 +458,7 @@ export function ShareTripDialog({
                         trigger={
                           <button
                             type="button"
-                            className="touch-target rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground/70 transition-colors hover-hover:hover:text-destructive"
+                            className="touch-target rounded px-1.5 py-0.5 text-2xs font-medium text-muted-foreground/70 transition-colors hover-hover:hover:text-destructive"
                           >
                             Disable
                           </button>
@@ -476,7 +476,7 @@ export function ShareTripDialog({
                     <p className="mb-2 text-xs text-muted-foreground/70">
                       Let anyone view this trip without an account.
                     </p>
-                    <p className="mb-3 text-[11px] leading-snug text-muted-foreground/70">
+                    <p className="mb-3 text-2xs leading-snug text-muted-foreground/70">
                       {SHARE_VISIBILITY_SUMMARY}
                     </p>
                     <Button

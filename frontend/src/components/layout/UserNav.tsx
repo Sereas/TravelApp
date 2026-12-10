@@ -42,7 +42,7 @@ export function UserNav() {
     <Popover>
       <PopoverTrigger asChild>
         <button
-          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-brand-muted text-brand transition-colors duration-150 hover:bg-brand hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
+          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-brand-muted text-brand transition-colors duration-150 hover:bg-brand hover:text-brand-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
           aria-label="Profile menu"
         >
           <UserIcon size={16} />

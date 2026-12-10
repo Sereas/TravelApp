@@ -116,7 +116,7 @@ export function LocationsFilterToolbar({
         count,
         colorDot: (
           CATEGORY_META as Record<string, (typeof CATEGORY_META)[CategoryKey]>
-        )[cat]?.text?.replace("text-", "bg-"),
+        )[cat]?.dot,
       })),
     [categoryOptions]
   );
@@ -164,7 +164,7 @@ export function LocationsFilterToolbar({
                 type="button"
                 aria-checked={isActive}
                 className={cn(
-                  "touch-target rounded-full px-3 py-1.5 text-[13px] font-medium transition-all duration-200",
+                  "touch-target rounded-full px-3 py-1.5 text-xs-plus font-medium transition-all duration-200",
                   isActive
                     ? "bg-primary text-primary-foreground shadow-sm"
                     : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"

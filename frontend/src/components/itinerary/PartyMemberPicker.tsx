@@ -53,15 +53,16 @@ function getInitials(name: string): string {
 }
 
 /** Deterministic color from name string. */
+// Values: the `--avatar-N-*` tokens in globals.css.
 const AVATAR_COLORS = [
-  "bg-amber-100 text-amber-700 border-amber-200",
-  "bg-emerald-100 text-emerald-700 border-emerald-200",
-  "bg-sky-100 text-sky-700 border-sky-200",
-  "bg-violet-100 text-violet-700 border-violet-200",
-  "bg-rose-100 text-rose-700 border-rose-200",
-  "bg-teal-100 text-teal-700 border-teal-200",
-  "bg-orange-100 text-orange-700 border-orange-200",
-  "bg-indigo-100 text-indigo-700 border-indigo-200",
+  "bg-avatar-1-bg text-avatar-1-text border-avatar-1-border",
+  "bg-avatar-2-bg text-avatar-2-text border-avatar-2-border",
+  "bg-avatar-3-bg text-avatar-3-text border-avatar-3-border",
+  "bg-avatar-4-bg text-avatar-4-text border-avatar-4-border",
+  "bg-avatar-5-bg text-avatar-5-text border-avatar-5-border",
+  "bg-avatar-6-bg text-avatar-6-text border-avatar-6-border",
+  "bg-avatar-7-bg text-avatar-7-text border-avatar-7-border",
+  "bg-avatar-8-bg text-avatar-8-text border-avatar-8-border",
 ] as const;
 
 function avatarColor(name: string): string {
@@ -164,7 +165,7 @@ export function PartyMemberPicker({
       {/* Trip members — styled toggle rows (AP-006 fix) */}
       {tripMembers.length > 0 && (
         <div className="p-2">
-          <p className="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          <p className="mb-1.5 px-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
             Trip members
           </p>
           <div className="space-y-0.5">
@@ -185,7 +186,7 @@ export function PartyMemberPicker({
                 >
                   <span
                     className={cn(
-                      "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[9px] font-semibold",
+                      "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-4xs font-semibold",
                       avatarColor(name)
                     )}
                   >
@@ -209,7 +210,7 @@ export function PartyMemberPicker({
 
       {/* Guest input */}
       <div className="p-2">
-        <p className="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+        <p className="mb-1.5 px-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
           Add guest
         </p>
         <div className="flex items-center gap-1.5">
@@ -237,7 +238,7 @@ export function PartyMemberPicker({
             type="button"
             onClick={addGuest}
             disabled={!guestName.trim()}
-            className="h-7 shrink-0 rounded-md bg-primary px-2.5 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-40"
+            className="h-7 shrink-0 rounded-md bg-primary px-2.5 text-2xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-40"
           >
             Add
           </button>
@@ -254,11 +255,11 @@ export function PartyMemberPicker({
           <span
             key={entry.member_id ?? `guest-${idx}`}
             className={cn(
-              "group/avatar relative inline-flex items-center gap-1 rounded-full border py-0.5 pl-0.5 pr-2 text-[11px]",
+              "group/avatar relative inline-flex items-center gap-1 rounded-full border py-0.5 pl-0.5 pr-2 text-2xs",
               avatarColor(entry.name)
             )}
           >
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-inherit text-[9px] font-semibold">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-inherit text-4xs font-semibold">
               {getInitials(entry.name)}
             </span>
             <span className="ph-mask max-w-[72px] truncate">{entry.name}</span>
@@ -347,7 +348,7 @@ export function PartyMemberPicker({
 
       {/* Party size indicator (only if there are members) */}
       {selected.length > 0 && (
-        <span className="text-[10px] text-muted-foreground/60">
+        <span className="text-3xs text-muted-foreground/60">
           {selected.length} {selected.length === 1 ? "person" : "people"}
         </span>
       )}

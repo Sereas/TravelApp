@@ -459,7 +459,7 @@ function ResultSection({
             {icon}
             <span className={cn("min-w-0 flex-1", itemClass)}>{item.name}</span>
             {item.detail && (
-              <span className="shrink-0 text-[10px] text-muted-foreground/60">
+              <span className="shrink-0 text-3xs text-muted-foreground/60">
                 {item.detail}
               </span>
             )}

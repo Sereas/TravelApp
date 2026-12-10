@@ -41,7 +41,7 @@ import {
 /* ── Shared field styling ────────────────────────────────────── */
 
 const fieldLabel =
-  "text-[10px] font-semibold uppercase tracking-wider text-primary";
+  "text-3xs font-semibold uppercase tracking-wider text-primary";
 
 const fieldInput =
   "h-10 w-full rounded-full bg-secondary/80 px-3.5 text-sm text-foreground placeholder:text-muted-foreground/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 border border-transparent focus-visible:border-primary/20";
@@ -320,7 +320,7 @@ export function AddLocationForm({
                     type="button"
                     disabled={!linkInput.trim()}
                     onClick={handleLinkSubmit}
-                    className="shrink-0 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-primary-strong hover:shadow-md disabled:cursor-not-allowed disabled:opacity-40"
+                    className="shrink-0 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition-all hover:bg-primary-strong hover:shadow-md disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Fetch
                   </button>
@@ -396,7 +396,7 @@ export function AddLocationForm({
               )}
 
               {duplicateName && (
-                <p className="mx-6 mt-2 text-xs font-medium text-amber-600">
+                <p className="mx-6 mt-2 text-xs font-medium text-warning">
                   &quot;{duplicateName}&quot; already exists in this trip.
                 </p>
               )}
@@ -587,7 +587,7 @@ export function AddLocationForm({
                         />
                       </div>
                       {previewLoading && (
-                        <p className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                        <p className="flex items-center gap-1.5 text-3xs text-muted-foreground">
                           <Loader2 size={10} className="animate-spin" />
                           Fetching details…
                         </p>
@@ -712,7 +712,7 @@ export function AddLocationForm({
                   <button
                     type="submit"
                     disabled={saving}
-                    className="rounded-full bg-primary px-7 py-2.5 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-full bg-primary px-7 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {saving ? "Saving…" : "Save Location"}
                   </button>

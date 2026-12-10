@@ -441,12 +441,12 @@ export function TripView({
                   <Icon size={15} />
                   {label}
                   {disabled && (
-                    <span className="text-[10px] font-normal text-muted-foreground/40">
+                    <span className="text-3xs font-normal text-muted-foreground/40">
                       Soon
                     </span>
                   )}
                   {key === "locations" && locations.length > 0 && (
-                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-[10px] font-bold text-muted-foreground">
+                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-3xs font-bold text-muted-foreground">
                       {locations.length}
                     </span>
                   )}

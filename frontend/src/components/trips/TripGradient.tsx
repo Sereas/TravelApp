@@ -2,22 +2,20 @@
 
 import { useMemo } from "react";
 import { cn } from "@/lib/utils";
+import { tokenColor } from "@/lib/design-tokens";
 
 /**
  * TripGradient — unique topographic contour lines for each trip.
  * Seeded by trip name. Subtle, decorative, map-aesthetic.
  */
 
-const LINE_PALETTES = [
-  ["#8aaa92", "#a0c0aa", "#b8d4c4"], // sage
-  ["#7a9ab0", "#92b0c6", "#aac4d6"], // dusty blue
-  ["#aa8a7a", "#c0a494", "#d4baaa"], // clay
-  ["#8a9a80", "#a0b098", "#b4c4ae"], // moss
-  ["#9a8aaa", "#b0a0be", "#c4b8d0"], // lavender
-  ["#7a9494", "#94aeae", "#aac4c4"], // teal
-  ["#aa9a7a", "#c0b094", "#d4c8ae"], // sand
-  ["#8888a0", "#a0a0b6", "#b8b8cc"], // slate
-];
+// Contour colours: the `--topo-N-inner|mid|outer` tokens in globals.css
+// (sage, dusty blue, clay, moss, lavender, teal, sand, slate).
+const LINE_PALETTES = Array.from({ length: 8 }, (_, i) =>
+  (["inner", "mid", "outer"] as const).map((ring) =>
+    tokenColor(`topo-${i + 1}-${ring}`)
+  )
+);
 
 function djb2(str: string): number {
   let hash = 5381;
@@ -162,7 +160,7 @@ export function TripGradient({ name, className }: TripGradientProps) {
               key={i}
               d={path.d}
               fill="none"
-              stroke={path.color}
+              style={{ stroke: path.color }}
               strokeWidth={path.strokeWidth}
               opacity={path.opacity}
             />

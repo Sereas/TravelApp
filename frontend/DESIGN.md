@@ -198,26 +198,46 @@ See `frontend/design-antipatterns/ANTIPATTERNS.md` for the full catalog, severit
 
 ---
 
-## Source of Truth: Where Things Live
+## Tokens: One Source
 
-All values are defined in code. Never hardcode colors, spacing, or font sizes — use the tokens.
+Every colour, extra font size and extra shadow is defined **once**, in `src/app/globals.css` (`:root`, plus `.dark` for dark values). Nothing else holds a value. Everything else refers to it by name.
 
-| Concern                                 | Source File                                              | Notes                                                                            |
-| --------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| **Color tokens** (light + dark)         | `src/app/globals.css` `:root` and `.dark`                | HSL CSS variables. All semantic.                                                 |
-| **Tailwind color aliases**              | `tailwind.config.ts` → `theme.extend.colors`             | Maps CSS vars to Tailwind classes.                                               |
-| **Category colors** (per location type) | `src/lib/location-constants.ts` → `CATEGORY_META`        | 23 categories with bg/text/gradient/hex.                                         |
-| **Font**                                | `src/app/layout.tsx`                                     | Inter via `next/font/google`.                                                    |
-| **Border radius base**                  | `globals.css` → `--radius`                               | Consumed via `rounded-lg/md/sm`.                                                 |
-| **Breakpoints**                         | `tailwind.config.ts` → `screens`                         | Custom: `sidebar: 1024px`. Rest: Tailwind defaults.                              |
-| **Grid layouts**                        | `tailwind.config.ts` → `gridTemplateColumns`             | `trip-places` and `trip-itinerary`.                                              |
-| **Safe-area insets**                    | `globals.css` `:root` + `tailwind.config.ts` → `spacing` | `pt-safe-t`, `pb-safe-b`, etc.                                                   |
-| **Custom animations**                   | `globals.css` `@layer utilities`                         | `page-flip`, `location-highlight`, `topoFloat`.                                  |
-| **Shimmer animation**                   | `tailwind.config.ts` → `keyframes` + `animation`         | Loading placeholder.                                                             |
-| **Custom CSS classes**                  | `globals.css` `@layer utilities`                         | `ticket-card`, `stamp-badge`, `grain-overlay`, `touch-target`, `scrollbar-hide`. |
-| **Button variants**                     | `src/components/ui/button.tsx`                           | CVA: default, destructive, outline, secondary, ghost, link.                      |
-| **shadcn/ui components**                | `src/components/ui/`                                     | 11 components (see inventory below).                                             |
-| **Hover capability variants**           | `tailwind.config.ts` → `plugins`                         | `hover-none:` (touch) / `hover-hover:` (mouse).                                  |
+| Layer                      | File                                          | Holds                                                                                       | Rule                                                                                                                                                                   |
+| -------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Values                     | `src/app/globals.css` → `:root` / `.dark`     | `--name: H S% L%` colours, `--text-*` sizes, `--shadow-*` shadows                           | The only place a value is typed.                                                                                                                                       |
+| Names                      | `tailwind.config.ts` via `tailwind.tokens.ts` | Nothing: it reads `:root` and creates the classes                                           | A colour token `--x` becomes `bg-x`, `text-x`, `border-x`… (with `/50` opacity); `--text-x` becomes `text-x`; `--shadow-x` becomes `shadow-x`. Never add colours here. |
+| Use in JSX                 | any component                                 | Class names: `bg-card`, `text-2xs`, `shadow-up`                                             | No palette classes (`bg-slate-100`, `text-white`), no arbitrary values (`text-[11px]`, `bg-[#fff]`, `rounded-[5px]`).                                                  |
+| Use where a class can't go | `src/lib/design-tokens.ts`                    | `tokenColor("route-1", 0.5)` → `hsl(var(--route-1) / 0.5)`; `resolveCssVars()` for MapLibre | Inline styles, SVG `style`, hand-built DOM, map layers.                                                                                                                |
+
+**Add a token:** add `--my-token: H S% L%;` to `:root` (and `.dark` if it differs), with a comment saying where it is used. Restart `npm run dev`, then use `bg-my-token`. Nothing to register.
+
+**Guards (CI: `frontend-lint` and `frontend-test`):**
+
+| Guard                                                                         | Catches                                                                                                                                                                                                                 |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ESLint `design-tokens/no-hardcoded-values` (`eslint-rules/design-tokens.mjs`) | Hex/`rgb()`/`hsl(<number>)` literals, Tailwind palette and white/black classes, arbitrary colour/font/radius/shadow values, literal `fontSize`/`fontFamily`/`borderRadius` and named colours in styles                  |
+| `tailwind.tokens.test.ts`                                                     | A class or `tokenColor()` name with no token (Tailwind drops typos silently); colour values in `globals.css` outside `:root`/`.dark`; `.dark` names missing from `:root`; Tailwind `content` not scanning all of `src/` |
+
+**Dark mode** is not shipped: the category, avatar, contour, scrim and warning tokens have light values only, and the map's route halo is resolved once when the map loads. Give them `.dark` values before turning dark mode on.
+
+**The one exception:** the Google logo (`components/icons/GoogleLogo.tsx`), whose colours are fixed by Google's brand rules. A literal that truly has to stay goes in its own file with an `eslint-disable` comment that says why.
+
+### Where Other Things Live
+
+| Concern                       | Source File                                              | Notes                                                                            |
+| ----------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| **Category class names**      | `src/lib/location-constants.ts` → `CATEGORY_META`        | Names the `category-*` token classes per category. No values.                    |
+| **Font**                      | `src/app/layout.tsx`                                     | Inter via `next/font/google`.                                                    |
+| **Border radius base**        | `globals.css` → `--radius`                               | Consumed via `rounded-lg/md/sm`.                                                 |
+| **Breakpoints**               | `tailwind.config.ts` → `screens`                         | Custom: `sidebar: 1024px`. Rest: Tailwind defaults.                              |
+| **Grid layouts**              | `tailwind.config.ts` → `gridTemplateColumns`             | `trip-places` and `trip-itinerary`.                                              |
+| **Safe-area insets**          | `globals.css` `:root` + `tailwind.config.ts` → `spacing` | `pt-safe-t`, `pb-safe-b`, etc.                                                   |
+| **Custom animations**         | `globals.css` `@layer utilities`                         | `page-flip`, `location-highlight`, `topoFloat`.                                  |
+| **Shimmer animation**         | `tailwind.config.ts` → `keyframes` + `animation`         | Loading placeholder.                                                             |
+| **Custom CSS classes**        | `globals.css` `@layer utilities`                         | `ticket-card`, `stamp-badge`, `grain-overlay`, `touch-target`, `scrollbar-hide`. |
+| **Button variants**           | `src/components/ui/button.tsx`                           | CVA: default, destructive, outline, secondary, ghost, link.                      |
+| **shadcn/ui components**      | `src/components/ui/`                                     | 11 components (see inventory below).                                             |
+| **Hover capability variants** | `tailwind.config.ts` → `plugins`                         | `hover-none:` (touch) / `hover-hover:` (mouse).                                  |
 
 ---
 
@@ -255,10 +275,16 @@ These are domain-specific and live alongside the core tokens in `globals.css`:
 | **Time periods**   | Morning/afternoon/evening/night badges in itinerary | `time-{period}-{bg\|text\|border}`           |
 | **Routes**         | Distinguish up to 5 routes on the map               | `route-{1-5}`                                |
 | **Booking status** | Done vs. pending badges                             | `booking-{done\|pending}-{bg\|text\|border}` |
+| **Categories**     | Chip, icon and photo placeholder per location type  | `category-{slug}-{bg\|text\|tint}`           |
+| **Avatars**        | Trip member initials (`PartyMemberPicker`)          | `avatar-{1-8}-{bg\|text\|border}`            |
+| **Trip covers**    | Contour lines (`TripGradient`)                      | `topo-{1-8}-{inner\|mid\|outer}`             |
+| **Overlays**       | Dimmed backdrop and photo scrims, text on them      | `scrim`, `scrim-foreground`                  |
+| **Shadows**        | Colour of every shadow (use with an alpha)          | `shadow-color`                               |
+| **Warning**        | Inline warning text                                 | `warning`                                    |
 
 ### Category Colors
 
-Location categories (Museum, Restaurant, Beach, etc.) each have their own color defined in `CATEGORY_META` in `location-constants.ts`. These use **Tailwind utility classes** (e.g., `bg-slate-100 text-slate-700`) rather than CSS variables, because they map to the 23 fixed category types and don't need light/dark switching at the variable level.
+Location categories (Museum, Restaurant, Beach, etc.) each have three tokens in `globals.css`: `--category-{slug}-bg` (chip fill), `-text` (label and icon) and `-tint` (start of the photo placeholder gradient, which ends on `-bg`). `CATEGORY_META` in `location-constants.ts` only names the classes (`bg`, `text`, `gradient`, `dot`) and the inline colour (`color`). Change a category's colour in `globals.css`, nowhere else.
 
 ---
 
@@ -266,7 +292,17 @@ Location categories (Museum, Restaurant, Beach, etc.) each have their own color 
 
 **Font:** Inter (Google Fonts), loaded via `next/font` with `--font-sans` CSS variable.
 
-**Scale:** Tailwind defaults. No custom typography scale — rely on `text-xs` through `text-2xl` as needed. General conventions:
+**Scale:** Tailwind defaults (`text-xs` 12px through `text-2xl`), plus five steps defined in `globals.css` that the app already used as arbitrary values. They are to be merged into fewer steps:
+
+| Class          | Size | Used for                                         |
+| -------------- | ---- | ------------------------------------------------ |
+| `text-4xs`     | 9px  | Avatar initials, tiny counters                   |
+| `text-3xs`     | 10px | Uppercase badges, photo credits                  |
+| `text-2xs`     | 11px | Secondary labels                                 |
+| `text-xs-plus` | 13px | Filter pills, map popup title, calendar weekdays |
+| `text-md`      | 15px | Trip and place card titles                       |
+
+Never write `text-[Npx]`: if a size is missing, add a `--text-*` token. General conventions:
 
 - Body text: `text-sm` on desktop, responsive up to `text-base` on mobile inputs (prevents iOS zoom on focus)
 - Page headings: `text-lg` or `text-xl`, `font-semibold`
@@ -403,7 +439,7 @@ Must have `aria-label`. Use `lucide-react` icons exclusively — no emojis as UI
 
 ### Do
 
-- Use semantic color tokens (`bg-primary`, `text-muted-foreground`) — never raw hex.
+- Use token classes for every colour, font size and shadow (`bg-primary`, `text-2xs`, `shadow-up`); use `tokenColor()` where a class can't go. See "Tokens: One Source".
 - Use `cn()` (from `lib/utils.ts`) for all className composition — it handles Tailwind merge.
 - Apply `touch-target` to any interactive element smaller than 44px.
 - Test both light and dark mode.
@@ -415,7 +451,8 @@ Must have `aria-label`. Use `lucide-react` icons exclusively — no emojis as UI
 - Don't show the same icon twice (e.g., category icon circle + category badge icon in the same row).
 - Don't use `z-index` without checking the existing scale. Current usage: MapLibre popups at `z-index: 20`.
 - Don't animate keyboard-triggered actions.
-- Don't add new color variables — use existing tokens. If a new semantic color is truly needed, add it to `globals.css` with both light and dark variants.
+- Don't type a colour, font size, radius or shadow value anywhere but `globals.css` `:root`. No palette classes (`bg-slate-100`, `text-white`), no arbitrary values (`text-[11px]`, `bg-[#fff]`). ESLint fails CI (`frontend-lint`) on them; run `npm run lint` before pushing.
+- Don't add a token when an existing one fits. A new one goes in `globals.css` with a comment saying where it is used.
 - Don't use `position: fixed` without accounting for safe-area insets.
 - Don't bypass the `Sheet` component for mobile overlays — it handles scroll locking and gesture dismissal.
 
@@ -427,7 +464,7 @@ Before delivering any UI change:
 
 - [ ] Checked `frontend/design-antipatterns/ANTIPATTERNS.md` — no documented anti-patterns repeated
 - [ ] User flow analyzed — click count is minimal for the primary action
-- [ ] Uses semantic color tokens, not hardcoded values
+- [ ] Every colour, font size, radius and shadow comes from a token (`npm run lint` passes the `design-tokens` rule)
 - [ ] Works in both light and dark mode
 - [ ] Responsive at mobile (375px), tablet (768px), and desktop (1024px+)
 - [ ] Touch targets are 44x44 minimum (use `touch-target` class)

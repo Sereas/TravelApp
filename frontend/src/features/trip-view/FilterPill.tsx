@@ -13,7 +13,7 @@ export interface FilterPillOption {
   value: string;
   label: string;
   count?: number;
-  /** Tailwind bg class for a small indicator dot (e.g. "bg-orange-700"). */
+  /** Tailwind bg class for a small indicator dot (e.g. `CATEGORY_META[cat].dot`). */
   colorDot?: string;
 }
 

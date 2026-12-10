@@ -8,7 +8,12 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
-    include: ["src/**/*.{test,spec}.{ts,tsx}", "posthog-sourcemaps.test.ts"],
+    include: [
+      "src/**/*.{test,spec}.{ts,tsx}",
+      "posthog-sourcemaps.test.ts",
+      "tailwind.tokens.test.ts",
+      "eslint-rules/**/*.test.ts",
+    ],
   },
   resolve: {
     alias: {

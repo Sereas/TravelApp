@@ -44,7 +44,7 @@
     --input: 24 12% 56%; /* control boundary 3.1:1 on background (WCAG 1.4.11); was 87% (1.28:1) */
     --ring: 124 17% 37%;
 
-    /* Forest brand — secondary green (#4F6F52) */
+    /* Forest brand — secondary green */
     --brand: 124 17% 37%;
     --brand-foreground: 0 0% 100%;
     --brand-muted: 124 12% 93%;
@@ -82,6 +82,184 @@
     --booking-pending-bg: 36 80% 96%;
     --booking-pending-text: 36 70% 30%;
     --booking-pending-border: 36 50% 82%;
+
+    /* Inline warning text (duplicate place name). Amber-600: 3.2:1 on white,
+       below 4.5:1, kept as-is until the colour pass (Roadmap). */
+    --warning: 32.1 94.6% 43.7%;
+
+    /* Dark overlay behind dialogs and on photos, and the text/icons placed on it. */
+    --scrim: 0 0% 0%;
+    --scrim-foreground: 0 0% 100%;
+
+    /* Colour of every drop shadow. Use with an alpha: hsl(var(--shadow-color) / 0.1). */
+    --shadow-color: 0 0% 0%;
+
+    /* Location categories: chip fill (bg), icon and label (text), photo placeholder
+       gradient start (tint; the gradient ends on bg). Same values as the Tailwind
+       palette classes they replaced. Light values only: dark mode is not shipped. */
+    /* Museum */
+    --category-museum-bg: 210 40% 96.1%;
+    --category-museum-text: 215.3 25% 26.7%;
+    --category-museum-tint: 214.3 31.8% 91.4%;
+    /* Restaurant */
+    --category-restaurant-bg: 33.3 100% 96.5%;
+    --category-restaurant-text: 17.5 88.3% 40.4%;
+    --category-restaurant-tint: 34.3 100% 91.8%;
+    /* Café */
+    --category-cafe-bg: 48 100% 96.1%;
+    --category-cafe-text: 26 90.5% 37.1%;
+    --category-cafe-tint: 48 96.5% 88.8%;
+    /* Bar */
+    --category-bar-bg: 270 100% 98%;
+    --category-bar-text: 272.1 71.7% 47.1%;
+    --category-bar-tint: 268.7 100% 95.5%;
+    /* Walking around */
+    --category-walking-bg: 166.2 76.5% 96.7%;
+    --category-walking-text: 175.3 77.4% 26.1%;
+    --category-walking-tint: 167.2 85.5% 89.2%;
+    /* Excursion */
+    --category-excursion-bg: 151.8 81% 95.9%;
+    --category-excursion-text: 162.9 93.5% 24.3%;
+    --category-excursion-tint: 149.3 80.4% 90%;
+    /* Accommodation */
+    --category-accommodation-bg: 213.8 100% 96.9%;
+    --category-accommodation-text: 224.3 76.3% 48%;
+    --category-accommodation-tint: 214.3 94.6% 92.7%;
+    /* Transport */
+    --category-transport-bg: 210 40% 96.1%;
+    --category-transport-text: 215.3 25% 26.7%;
+    --category-transport-tint: 214.3 31.8% 91.4%;
+    /* Shopping */
+    --category-shopping-bg: 213.8 100% 96.9%;
+    --category-shopping-text: 224.3 76.3% 48%;
+    --category-shopping-tint: 214.3 94.6% 92.7%;
+    /* Park */
+    --category-park-bg: 138.5 76.5% 96.7%;
+    --category-park-text: 142.4 71.8% 29.2%;
+    --category-park-tint: 140.6 84.2% 92.5%;
+    /* Parking */
+    --category-parking-bg: 210 40% 98%;
+    --category-parking-text: 215.3 19.3% 34.5%;
+    --category-parking-tint: 210 40% 96.1%;
+    /* Nature */
+    --category-nature-bg: 151.8 81% 95.9%;
+    --category-nature-text: 162.9 93.5% 24.3%;
+    --category-nature-tint: 149.3 80.4% 90%;
+    /* Beach */
+    --category-beach-bg: 183.2 100% 96.3%;
+    --category-beach-text: 192.9 82.3% 31%;
+    --category-beach-tint: 185.1 95.9% 90.4%;
+    /* Viewpoint */
+    --category-viewpoint-bg: 250 100% 97.6%;
+    --category-viewpoint-text: 263.4 70% 50.4%;
+    --category-viewpoint-tint: 251.4 91.3% 95.5%;
+    /* Event */
+    --category-event-bg: 355.7 100% 97.3%;
+    --category-event-text: 345.3 82.7% 40.8%;
+    --category-event-tint: 355.6 100% 94.7%;
+    /* Church */
+    --category-church-bg: 60 9.1% 97.8%;
+    --category-church-text: 30 6.2% 25.1%;
+    --category-church-tint: 60 4.8% 95.9%;
+    /* City */
+    --category-city-bg: 0 0% 98%;
+    --category-city-text: 240 5.3% 26.1%;
+    --category-city-tint: 240 4.8% 95.9%;
+    /* Hiking */
+    --category-hiking-bg: 78.3 92% 95.1%;
+    --category-hiking-text: 85.9 78.4% 27.3%;
+    --category-hiking-tint: 79.6 89.1% 89.2%;
+    /* Historic site */
+    --category-historic-bg: 48 96.5% 88.8%;
+    --category-historic-text: 22.7 82.5% 31.4%;
+    --category-historic-tint: 48 96.6% 76.7%;
+    /* Market */
+    --category-market-bg: 33.3 100% 96.5%;
+    --category-market-text: 20.5 90.2% 48.2%;
+    --category-market-tint: 34.3 100% 91.8%;
+    /* Nightlife */
+    --category-nightlife-bg: 289.1 100% 97.8%;
+    --category-nightlife-text: 294.7 72.4% 39.8%;
+    --category-nightlife-tint: 287 100% 95.5%;
+    /* Spa / Wellness */
+    --category-spa-bg: 204 100% 97.1%;
+    --category-spa-text: 201.3 96.3% 32.2%;
+    --category-spa-tint: 204 93.8% 93.7%;
+    /* Other */
+    --category-other-bg: 210 20% 98%;
+    --category-other-text: 215 13.8% 34.1%;
+    --category-other-tint: 220 14.3% 95.9%;
+
+    /* Trip member avatars (PartyMemberPicker), picked by a hash of the name */
+    --avatar-1-bg: 48 96.5% 88.8%;
+    --avatar-1-text: 26 90.5% 37.1%;
+    --avatar-1-border: 48 96.6% 76.7%;
+    --avatar-2-bg: 149.3 80.4% 90%;
+    --avatar-2-text: 162.9 93.5% 24.3%;
+    --avatar-2-border: 152.4 76% 80.4%;
+    --avatar-3-bg: 204 93.8% 93.7%;
+    --avatar-3-text: 201.3 96.3% 32.2%;
+    --avatar-3-border: 200.6 94.4% 86.1%;
+    --avatar-4-bg: 251.4 91.3% 95.5%;
+    --avatar-4-text: 263.4 70% 50.4%;
+    --avatar-4-border: 250.5 95.2% 91.8%;
+    --avatar-5-bg: 355.6 100% 94.7%;
+    --avatar-5-text: 345.3 82.7% 40.8%;
+    --avatar-5-border: 352.7 96.1% 90%;
+    --avatar-6-bg: 167.2 85.5% 89.2%;
+    --avatar-6-text: 175.3 77.4% 26.1%;
+    --avatar-6-border: 168.4 83.8% 78.2%;
+    --avatar-7-bg: 34.3 100% 91.8%;
+    --avatar-7-text: 17.5 88.3% 40.4%;
+    --avatar-7-border: 32.1 97.7% 83.1%;
+    --avatar-8-bg: 226.5 100% 93.9%;
+    --avatar-8-text: 244.5 57.9% 50.6%;
+    --avatar-8-border: 228 96.5% 88.8%;
+
+    /* Trip cover contour lines (TripGradient), inner to outer ring */
+    /* sage */
+    --topo-1-inner: 135 15.8% 60.4%;
+    --topo-1-mid: 138.8 20.3% 69%;
+    --topo-1-outer: 145.7 24.6% 77.6%;
+    /* dusty blue */
+    --topo-2-inner: 204.4 25.5% 58.4%;
+    --topo-2-mid: 205.4 31.3% 67.5%;
+    --topo-2-outer: 204.5 34.9% 75.3%;
+    /* clay */
+    --topo-3-inner: 20 22% 57.3%;
+    --topo-3-mid: 21.8 25.9% 66.7%;
+    --topo-3-outer: 22.9 32.8% 74.9%;
+    /* moss */
+    --topo-4-inner: 96.9 11.4% 55.3%;
+    --topo-4-mid: 100 13.2% 64.3%;
+    --topo-4-outer: 103.6 15.7% 72.5%;
+    /* lavender */
+    --topo-5-inner: 270 15.8% 60.4%;
+    --topo-5-mid: 272 18.8% 68.6%;
+    --topo-5-outer: 270 20.3% 76.9%;
+    /* teal */
+    --topo-6-inner: 180 10.8% 52.9%;
+    --topo-6-mid: 180 13.8% 63.1%;
+    --topo-6-outer: 180 18.1% 71.8%;
+    /* sand */
+    --topo-7-inner: 40 22% 57.3%;
+    --topo-7-mid: 38.2 25.9% 66.7%;
+    --topo-7-outer: 41.1 30.6% 75.7%;
+    /* slate */
+    --topo-8-inner: 240 11.2% 58%;
+    --topo-8-mid: 240 13.1% 67.1%;
+    --topo-8-outer: 240 16.4% 76.1%;
+
+    /* Font sizes below the Tailwind scale (text-xs is 12px), as used today.
+       Class names: text-4xs … text-md. Merging these is Roadmap work. */
+    --text-4xs: 0.5625rem; /* 9px: avatar initials, tiny counters */
+    --text-3xs: 0.625rem; /* 10px: uppercase badges, photo credits */
+    --text-2xs: 0.6875rem; /* 11px: secondary labels */
+    --text-xs-plus: 0.8125rem; /* 13px: filter pills, map popup title */
+    --text-md: 0.9375rem; /* 15px: trip and place card titles */
+
+    /* Shadows that Tailwind's shadow-sm…xl don't cover. Class: shadow-up. */
+    --shadow-up: 0 -4px 12px hsl(var(--shadow-color) / 0.06); /* sticky footer bar */
   }
 
   .dark {
@@ -331,13 +509,13 @@
     background: hsl(var(--card));
     border-radius: 12px;
     border: 1px solid hsl(var(--border) / 0.5);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    box-shadow: 0 1px 3px hsl(var(--shadow-color) / 0.06);
   }
 
   /* Hover — pointer devices only: subtle lift + background tint */
   @media (hover: hover) {
     .ticket-card:not([aria-current="date"]):hover {
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+      box-shadow: 0 2px 6px hsl(var(--shadow-color) / 0.1);
       background: hsl(var(--muted));
     }
   }
@@ -448,8 +626,8 @@
   border-radius: 12px !important;
   overflow: hidden;
   box-shadow:
-    0 4px 24px rgba(0, 0, 0, 0.12),
-    0 1px 4px rgba(0, 0, 0, 0.06) !important;
+    0 4px 24px hsl(var(--shadow-color) / 0.12),
+    0 1px 4px hsl(var(--shadow-color) / 0.06) !important;
   border: none !important;
 }
 
@@ -463,17 +641,17 @@
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.9) !important;
+  background: hsl(var(--card) / 0.9) !important;
   backdrop-filter: blur(4px);
   font-size: 14px;
   line-height: 1;
   color: hsl(var(--foreground));
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 1px 3px hsl(var(--shadow-color) / 0.1);
   transition: background 150ms;
 }
 
 .maplibregl-popup-close-button:hover {
-  background: rgba(255, 255, 255, 1) !important;
+  background: hsl(var(--card)) !important;
 }
 
 .maplibregl-popup-anchor-bottom .maplibregl-popup-tip {

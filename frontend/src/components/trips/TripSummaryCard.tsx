@@ -34,7 +34,7 @@ export function TripSummaryCard({
             <DollarSign size={18} className="text-primary" />
           </div>
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <p className="text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
               Estimated Budget
             </p>
             <p className="text-base font-bold text-foreground">&mdash;</p>
@@ -47,7 +47,7 @@ export function TripSummaryCard({
             <Hotel size={18} className="text-primary" />
           </div>
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <p className="text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
               Stays Booked
             </p>
             <p className="text-base font-bold text-foreground">
@@ -64,21 +64,21 @@ export function TripSummaryCard({
             <Users size={18} className="text-primary" />
           </div>
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <p className="text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
               Travelers
             </p>
             <div className="mt-1 flex -space-x-1.5">
               {emails.slice(0, 3).map((email) => (
                 <div
                   key={email}
-                  className="ph-no-capture ph-mask flex h-7 w-7 items-center justify-center rounded-full bg-brand/15 text-[10px] font-bold uppercase text-brand ring-2 ring-card"
+                  className="ph-no-capture ph-mask flex h-7 w-7 items-center justify-center rounded-full bg-brand/15 text-3xs font-bold uppercase text-brand ring-2 ring-card"
                   title={email}
                 >
                   {email[0]}
                 </div>
               ))}
               {emails.length > 3 && (
-                <div className="flex h-7 w-7 items-center justify-center rounded-full bg-muted text-[10px] font-bold text-muted-foreground ring-2 ring-card">
+                <div className="flex h-7 w-7 items-center justify-center rounded-full bg-muted text-3xs font-bold text-muted-foreground ring-2 ring-card">
                   +{emails.length - 3}
                 </div>
               )}

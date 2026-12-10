@@ -85,7 +85,7 @@ export default function TripsPage() {
         {!loading && trips.length > 0 && (
           <CreateTripDialog
             trigger={
-              <Button className="cursor-pointer rounded-full bg-primary px-6 font-semibold text-white shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md">
+              <Button className="cursor-pointer rounded-full bg-primary px-6 font-semibold text-primary-foreground shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md">
                 New trip
               </Button>
             }
@@ -121,7 +121,7 @@ export default function TripsPage() {
             <div className="mt-6">
               <CreateTripDialog
                 trigger={
-                  <Button className="cursor-pointer rounded-full bg-primary px-8 py-2.5 font-semibold text-white shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md">
+                  <Button className="cursor-pointer rounded-full bg-primary px-8 py-2.5 font-semibold text-primary-foreground shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md">
                     Create your first trip
                     <ArrowRight size={16} className="ml-1.5" />
                   </Button>
@@ -146,7 +146,7 @@ export default function TripsPage() {
                 onClick={() => setFilter(value)}
                 className={`cursor-pointer rounded-full px-4 py-1.5 text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
                   filter === value
-                    ? "bg-brand text-white shadow-sm"
+                    ? "bg-brand text-brand-foreground shadow-sm"
                     : "text-muted-foreground hover:bg-brand-muted hover:text-brand"
                 }`}
               >

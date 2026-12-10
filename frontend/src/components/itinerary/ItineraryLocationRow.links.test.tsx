@@ -38,8 +38,8 @@ function renderWithLink(google_link: string | null) {
       picking={false}
       pickSeq={0}
       routeInfos={[]}
-      topConnectorHex={null}
-      bottomConnectorHex={null}
+      topConnectorColor={null}
+      bottomConnectorColor={null}
       currentOptionId="opt-1"
       dayId="day-1"
       calculatingRouteId={null}

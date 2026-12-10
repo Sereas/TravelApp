@@ -179,7 +179,7 @@ Route metrics are computed lazily: segments are only calculated when the user vi
 
 ### Frontend (`frontend/src/`)
 
-**Design System:** All UI/UX conventions, color token usage, component patterns, animation rules, and accessibility requirements are documented in [`frontend/DESIGN.md`](frontend/DESIGN.md). Read it before making any visual changes.
+**Design System:** All UI/UX conventions, color token usage, component patterns, animation rules, and accessibility requirements are documented in [`frontend/DESIGN.md`](frontend/DESIGN.md). Read it before making any visual changes. Design values come only from the tokens in `globals.css` (see "Design Token Rules" below).
 
 #### App Routes
 
@@ -218,7 +218,11 @@ Route metrics are computed lazily: segments are only calculated when the user vi
 - **`lib/analytics/trip-open-timer.ts`** — user-perceived trip-open timing: one `trip_opened` event per open (`title_visible_ms`, `places_usable_ms`, `itinerary_ready_ms`, `map_ready_ms`, `nav` soft/hard, `reopen`, size buckets, `timed_out`, `abandoned`; no ids), plus `performance.mark("trip_open:*")` and `window.__tripOpenTimings` for the lab benchmark `e2e/perf/trip-open-benchmark.mjs` (installed Chrome via `channel: "chrome"`, E2E account, production by default; run it before and after any loading change). PostHog Web Vitals are on (`capture_performance: { web_vitals: true }`)
 - **`app/error.tsx` / `app/global-error.tsx` / `app/not-found.tsx`** — friendly error pages. The two error boundaries report via `captureError` (`source: error_boundary` / `global_error_boundary`, plus the server `digest`, shown as "Error reference") and never render `error.message`/stack; `not-found` emits `page_not_found` with only the path's shape (`notFoundPath`: known section + `{id}`/`{token}`, `*` for other segments, else `/(other)`). `npm run build` ends with `scripts/assert-no-sourcemaps.mjs`, which fails the build if any `.map` is left in `.next/static`
 - **`lib/supabase/`** — Three Supabase client factories: `client.ts` (browser), `server.ts` (Server Components), `middleware.ts` (`updateSession()` used by `proxy.ts`, with public path config)
-- **`lib/location-constants.ts`** — Category definitions with colors, icons, gradients; `REQUIRES_BOOKING_OPTIONS`; `CATEGORY_META` styling metadata
+- **`lib/location-constants.ts`** — Category definitions with icons; `REQUIRES_BOOKING_OPTIONS`; `CATEGORY_META` names the `category-*` token classes (no colour values)
+- **`app/globals.css`** — the only place design values live: colour tokens (`:root`, `.dark`), extra font sizes (`--text-*`) and shadows (`--shadow-*`)
+- **`tailwind.tokens.ts`** — reads the `:root` tokens out of `globals.css` for `tailwind.config.ts`, so a new token becomes a class with no second list
+- **`lib/design-tokens.ts`** — `tokenColor()` / `resolveCssVars()` for inline styles, SVG and MapLibre, where a class can't go
+- **`eslint-rules/design-tokens.mjs`** — ESLint rule `design-tokens/no-hardcoded-values` (colour literals, palette/white/black classes, arbitrary colour/font/radius/shadow values)
 - **`lib/read-only-context.ts`** — React context for read-only mode (shared trips)
 
 #### Components (organized by domain)
@@ -345,6 +349,18 @@ If services are not running when E2E is triggered, **prompt the user to start th
 2. **Use the France trip** in the E2E test account for visual verification. E2E credentials are stored in `frontend/e2e/.env.e2e` (see `frontend/e2e/helpers/env.ts` for `E2E_USER_EMAIL` / `E2E_USER_PASSWORD`).
 3. **Use Playwright** (`mcp__playwright__*` tools) to log in, navigate to the trip, and verify the change visually — take screenshots, check element visibility, hover interactions, etc.
 4. **Do not skip this step** because a task "feels simple" or unit tests pass.
+
+## Design Token Rules (Non-Negotiable)
+
+Every colour, font size, radius and shadow is defined once, in `frontend/src/app/globals.css`. Components refer to it by name.
+
+1. **Never type a design value in a component.** No hex, `rgb()`, `hsl(<number>)`, no Tailwind palette classes (`bg-slate-100`, `text-amber-700`), no `bg-white`/`text-black`, no arbitrary values (`text-[11px]`, `bg-[#fff]`, `rounded-[5px]`, `shadow-[…]`), no literal `fontSize`/`fontFamily`/`borderRadius` or named colours in `style`.
+2. **Use a token class** (`bg-card`, `text-2xs`, `shadow-up`). Where a class can't go (inline style, SVG, MapLibre), use `tokenColor("name")` / `resolveCssVars()` from `@/lib/design-tokens`.
+3. **Missing token? Add it to `:root` in `globals.css`** with a comment saying where it is used (and to `.dark` if it differs). `tailwind.tokens.ts` turns it into a class; never add colour names or values to `tailwind.config.ts`. Restart the dev server.
+4. **Text on a coloured fill uses that fill's foreground token** (`bg-primary text-primary-foreground`), not `text-white`. Text on photos and dimmed backdrops uses `scrim` / `scrim-foreground`.
+5. **Never silence the rule** with `eslint-disable` except for a third-party brand mark, in its own file, with a comment saying why (today: `components/icons/GoogleLogo.tsx` only).
+
+`npm run lint` (ESLint rule) and `npm run test` (`tailwind.tokens.test.ts`: unknown token names, values outside `:root`) enforce this in CI. Reviewers (`code-reviewer`, `designer`) reject a diff that adds a hard-coded design value.
 
 ## Database Performance Rules
 

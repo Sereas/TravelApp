@@ -190,17 +190,17 @@ export function LocationPopupCard({
             alt={name}
             className="h-full w-full object-cover object-center"
           />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/50 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-scrim/50 to-transparent" />
           {/* Badges over image */}
           <div className="absolute bottom-2 left-2 flex flex-wrap gap-1">
             {category && (
               <span
                 data-testid="popup-category-badge"
                 className={cn(
-                  "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow-sm backdrop-blur-sm",
+                  "rounded-full px-2 py-0.5 text-3xs font-bold uppercase tracking-wider shadow-sm backdrop-blur-sm",
                   catMeta
                     ? `${catMeta.bg} ${catMeta.text}`
-                    : "bg-white/90 text-foreground"
+                    : "bg-card/90 text-foreground"
                 )}
               >
                 {category}
@@ -211,7 +211,7 @@ export function LocationPopupCard({
                 data-testid="popup-booking-badge"
                 aria-label={isBooked ? "Booked" : "Booking needed"}
                 className={cn(
-                  "inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow-sm backdrop-blur-sm",
+                  "inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-3xs font-bold uppercase tracking-wider shadow-sm backdrop-blur-sm",
                   isBooked
                     ? "bg-booking-done-bg/95 text-booking-done-text"
                     : "bg-booking-pending-bg/95 text-booking-pending-text"
@@ -231,7 +231,7 @@ export function LocationPopupCard({
               <span
                 data-testid="popup-category-badge"
                 className={cn(
-                  "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider",
+                  "rounded-full px-2 py-0.5 text-3xs font-bold uppercase tracking-wider",
                   catMeta
                     ? `${catMeta.bg} ${catMeta.text}`
                     : "border border-border bg-muted text-foreground"
@@ -245,7 +245,7 @@ export function LocationPopupCard({
                 data-testid="popup-booking-badge"
                 aria-label={isBooked ? "Booked" : "Booking needed"}
                 className={cn(
-                  "inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider",
+                  "inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-3xs font-bold uppercase tracking-wider",
                   isBooked
                     ? "border-booking-done-border bg-booking-done-bg text-booking-done-text"
                     : "border-booking-pending-border bg-booking-pending-bg text-booking-pending-text"
@@ -263,7 +263,7 @@ export function LocationPopupCard({
       <div className="flex flex-col gap-2.5 px-3.5 pb-3 pt-2.5">
         {/* Name + City */}
         <div>
-          <p className="text-[13px] font-semibold leading-snug text-foreground">
+          <p className="text-xs-plus font-semibold leading-snug text-foreground">
             {name}
           </p>
           {city && (
@@ -294,7 +294,7 @@ export function LocationPopupCard({
                       setNoteExpanded((prev) => !prev);
                     }
                   }}
-                  className="block w-full cursor-pointer select-text rounded-lg border-l-2 border-primary/30 bg-primary/[0.04] px-2.5 py-1.5 pr-7 text-left text-[11px] leading-relaxed text-foreground/80 outline-none transition-colors hover:bg-primary/[0.08]"
+                  className="block w-full cursor-pointer select-text rounded-lg border-l-2 border-primary/30 bg-primary/[0.04] px-2.5 py-1.5 pr-7 text-left text-2xs leading-relaxed text-foreground/80 outline-none transition-colors hover:bg-primary/[0.08]"
                 >
                   <span
                     className={cn(
@@ -325,7 +325,7 @@ export function LocationPopupCard({
                   type="button"
                   aria-label="Edit note"
                   onClick={enterEditMode}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border bg-transparent px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground outline-none transition-colors hover:border-primary/30 hover:bg-primary/[0.04] hover:text-foreground"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-border bg-transparent px-2.5 py-1.5 text-2xs font-medium text-muted-foreground outline-none transition-colors hover:border-primary/30 hover:bg-primary/[0.04] hover:text-foreground"
                 >
                   <Pencil size={10} />
                   Add note
@@ -357,7 +357,7 @@ export function LocationPopupCard({
               maxLength={POPUP_NOTE_MAX_LENGTH}
               disabled={savingNote}
               autoFocus
-              className="w-full resize-none rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] leading-relaxed text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/30 disabled:opacity-50"
+              className="w-full resize-none rounded-lg border border-border bg-background px-2.5 py-1.5 text-2xs leading-relaxed text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/30 disabled:opacity-50"
               placeholder="Add a note…"
             />
             <div className="flex items-center gap-1.5">
@@ -365,7 +365,7 @@ export function LocationPopupCard({
                 type="button"
                 onClick={() => void submitEdit()}
                 disabled={savingNote}
-                className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground outline-none transition-colors hover:bg-primary/90 disabled:opacity-50"
+                className="rounded-md bg-primary px-2.5 py-1 text-2xs font-semibold text-primary-foreground outline-none transition-colors hover:bg-primary/90 disabled:opacity-50"
               >
                 {savingNote ? "Saving…" : "Save"}
               </button>
@@ -373,16 +373,13 @@ export function LocationPopupCard({
                 type="button"
                 onClick={cancelEdit}
                 disabled={savingNote}
-                className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-semibold text-foreground outline-none transition-colors hover:bg-muted disabled:opacity-50"
+                className="rounded-md border border-border bg-background px-2.5 py-1 text-2xs font-semibold text-foreground outline-none transition-colors hover:bg-muted disabled:opacity-50"
               >
                 Cancel
               </button>
             </div>
             {noteError && (
-              <p
-                role="alert"
-                className="text-[11px] font-medium text-destructive"
-              >
+              <p role="alert" className="text-2xs font-medium text-destructive">
                 {noteError}
               </p>
             )}
@@ -397,7 +394,7 @@ export function LocationPopupCard({
                 <button
                   type="button"
                   onClick={() => setHoursExpanded((prev) => !prev)}
-                  className="flex w-full items-center gap-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                  className="flex w-full items-center gap-1.5 text-2xs text-muted-foreground transition-colors hover:text-foreground"
                   aria-expanded={hoursExpanded}
                 >
                   <Clock size={11} className="shrink-0 opacity-60" />
@@ -429,7 +426,7 @@ export function LocationPopupCard({
                           <div
                             key={line}
                             className={cn(
-                              "flex items-center justify-between px-2.5 py-1 text-[10px]",
+                              "flex items-center justify-between px-2.5 py-1 text-3xs",
                               i > 0 && "border-t border-border/60"
                             )}
                           >
@@ -453,7 +450,7 @@ export function LocationPopupCard({
                 </div>
               </div>
             ) : (
-              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
                 <Clock size={11} className="shrink-0 opacity-60" />
                 <span>{working_hours}</span>
               </div>
@@ -469,7 +466,7 @@ export function LocationPopupCard({
                 href={safeUsefulLink}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] text-primary transition-colors hover:text-primary-strong"
+                className="inline-flex items-center gap-1 text-2xs text-primary transition-colors hover:text-primary-strong"
               >
                 <Link2 size={10} className="shrink-0" />
                 <span className="max-w-[140px] truncate">
@@ -483,7 +480,7 @@ export function LocationPopupCard({
                 href={safeGoogleLink}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] text-primary transition-colors hover:text-primary-strong"
+                className="inline-flex items-center gap-1 text-2xs text-primary transition-colors hover:text-primary-strong"
               >
                 <MapPin size={10} className="shrink-0" />
                 Maps
@@ -496,7 +493,7 @@ export function LocationPopupCard({
         {/* ── Delete confirmation ── */}
         {confirmingDelete && (
           <div className="flex flex-col gap-1.5 rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-2">
-            <p className="text-[11px] font-medium text-foreground">
+            <p className="text-2xs font-medium text-foreground">
               Delete this location?
             </p>
             <div className="flex items-center gap-1.5">
@@ -504,7 +501,7 @@ export function LocationPopupCard({
                 type="button"
                 onClick={() => void confirmDelete()}
                 disabled={deleting}
-                className="rounded-md bg-destructive px-2.5 py-1 text-[11px] font-semibold text-destructive-foreground outline-none transition-colors hover:bg-destructive/90 disabled:opacity-50"
+                className="rounded-md bg-destructive px-2.5 py-1 text-2xs font-semibold text-destructive-foreground outline-none transition-colors hover:bg-destructive/90 disabled:opacity-50"
               >
                 {deleting ? "Deleting…" : "Confirm"}
               </button>
@@ -512,16 +509,13 @@ export function LocationPopupCard({
                 type="button"
                 onClick={cancelDelete}
                 disabled={deleting}
-                className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-semibold text-foreground outline-none transition-colors hover:bg-muted disabled:opacity-50"
+                className="rounded-md border border-border bg-background px-2.5 py-1 text-2xs font-semibold text-foreground outline-none transition-colors hover:bg-muted disabled:opacity-50"
               >
                 Cancel
               </button>
             </div>
             {deleteError && (
-              <p
-                role="alert"
-                className="text-[11px] font-medium text-destructive"
-              >
+              <p role="alert" className="text-2xs font-medium text-destructive">
                 {deleteError}
               </p>
             )}
@@ -534,7 +528,7 @@ export function LocationPopupCard({
             type="button"
             aria-label="Delete location"
             onClick={requestDelete}
-            className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground outline-none transition-colors hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive"
+            className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-2xs font-medium text-muted-foreground outline-none transition-colors hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive"
           >
             <Trash2 size={11} />
             Delete location

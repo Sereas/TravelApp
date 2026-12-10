@@ -192,7 +192,7 @@ export function EditTripForm({
                 type="submit"
                 disabled={saving}
                 size="sm"
-                className="rounded-full bg-primary px-5 font-semibold text-white hover:bg-primary-strong"
+                className="rounded-full bg-primary px-5 font-semibold text-primary-foreground hover:bg-primary-strong"
               >
                 {saving ? "Saving…" : "Save Changes"}
               </Button>

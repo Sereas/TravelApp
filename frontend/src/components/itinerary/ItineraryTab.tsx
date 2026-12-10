@@ -28,6 +28,7 @@ import type {
   ReadOnlyItineraryState,
 } from "@/features/itinerary/itinerary-state-types";
 import { cn } from "@/lib/utils";
+import { tokenColor } from "@/lib/design-tokens";
 import { useReadOnly } from "@/lib/read-only-context";
 import {
   Car,
@@ -129,7 +130,7 @@ function buildDayMapRoutes(
         route.distance_meters != null ? fmtDist(route.distance_meters) : "";
       return {
         routeId: route.route_id,
-        color: ROUTE_COLORS[ri % ROUTE_COLORS.length].hex,
+        color: tokenColor(ROUTE_COLORS[ri % ROUTE_COLORS.length].token),
         encodedPolylines: polylines,
         label: [dur, dist].filter(Boolean).join(" · "),
       };
@@ -265,10 +266,10 @@ const SidebarMap = React.memo(function SidebarMap({
           {routes.length > 0 && (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border/60 bg-muted/40">
               <div className="flex items-center gap-2 px-5 pb-1 pt-3">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <span className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Routes
                 </span>
-                <span className="text-[11px] text-muted-foreground/50">
+                <span className="text-2xs text-muted-foreground/50">
                   {routes.length}
                 </span>
               </div>
@@ -294,7 +295,8 @@ const SidebarMap = React.memo(function SidebarMap({
                 >
                   {routes.map((route, ri) => {
                     const Icon = TRANSPORT_ICONS[route.transport_mode];
-                    const color = ROUTE_COLORS[ri % ROUTE_COLORS.length].hex;
+                    const token = ROUTE_COLORS[ri % ROUTE_COLORS.length].token;
+                    const color = tokenColor(token);
                     const names = getStopNames(route.option_location_ids);
                     const hasDur = route.duration_seconds != null;
                     const hasDist = route.distance_meters != null;
@@ -322,7 +324,7 @@ const SidebarMap = React.memo(function SidebarMap({
                       >
                         <div
                           className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
-                          style={{ backgroundColor: color + "18" }}
+                          style={{ backgroundColor: tokenColor(token, 0.094) }}
                         >
                           {Icon && <Icon size={13} style={{ color }} />}
                         </div>
@@ -336,7 +338,7 @@ const SidebarMap = React.memo(function SidebarMap({
                                 {i > 0 && (
                                   <span
                                     className="text-xs"
-                                    style={{ color: color + "80" }}
+                                    style={{ color: tokenColor(token, 0.5) }}
                                   >
                                     →
                                   </span>

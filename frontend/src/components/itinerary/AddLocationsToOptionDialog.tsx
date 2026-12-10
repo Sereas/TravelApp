@@ -559,7 +559,7 @@ export function AddLocationsToOptionDialog({
                       )}
                     </div>
                     {onList && (
-                      <span className="shrink-0 rounded-full bg-brand-muted px-2 py-0.5 text-[10px] font-medium text-brand-strong">
+                      <span className="shrink-0 rounded-full bg-brand-muted px-2 py-0.5 text-3xs font-medium text-brand-strong">
                         On list
                       </span>
                     )}
@@ -624,7 +624,7 @@ export function AddLocationsToOptionDialog({
 
                 <div className="flex items-center gap-3">
                   <div className="flex-1">
-                    <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-muted-foreground/70">
+                    <label className="mb-1 block text-2xs font-medium uppercase tracking-wider text-muted-foreground/70">
                       Category
                     </label>
                     <select
@@ -705,9 +705,9 @@ export function AddLocationsToOptionDialog({
                         >
                           <span
                             className={cn(
-                              "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-all duration-150",
+                              "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-sm border transition-all duration-150",
                               isSelected
-                                ? "border-brand bg-brand text-white"
+                                ? "border-brand bg-brand text-brand-foreground"
                                 : "border-border/60"
                             )}
                           >
@@ -726,7 +726,7 @@ export function AddLocationsToOptionDialog({
                             )}
                           </span>
                           {isAlreadyAdded && (
-                            <span className="shrink-0 rounded-full bg-muted/80 px-2 py-0.5 text-[10px] font-medium text-muted-foreground/70">
+                            <span className="shrink-0 rounded-full bg-muted/80 px-2 py-0.5 text-3xs font-medium text-muted-foreground/70">
                               In plan
                             </span>
                           )}

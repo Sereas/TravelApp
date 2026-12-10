@@ -1,6 +1,7 @@
 "use client";
 
 import { CategoryIcon } from "@/components/locations/CategoryIcon";
+import { tokenColor } from "@/lib/design-tokens";
 import {
   CATEGORY_OPTIONS,
   CATEGORY_META,
@@ -30,7 +31,7 @@ function getCategoryColors(category: string | null | undefined): {
       ? (category as CategoryKey)
       : "Other";
   const meta = CATEGORY_META[categoryKey];
-  return { text: meta.hexText };
+  return { text: meta.color };
 }
 
 export interface MapMarkerContentProps {
@@ -69,8 +70,8 @@ export function MapMarker({
         pointerEvents: "none",
         filter:
           active || highlighted
-            ? "drop-shadow(0 2px 8px rgba(0,0,0,.3))"
-            : "drop-shadow(0 1px 4px rgba(0,0,0,.18))",
+            ? `drop-shadow(0 2px 8px ${tokenColor("shadow-color", 0.3)})`
+            : `drop-shadow(0 1px 4px ${tokenColor("shadow-color", 0.18)})`,
         transition: "filter 200ms ease-out",
       }}
       title={name}
@@ -81,7 +82,7 @@ export function MapMarker({
         <div
           className="pointer-events-none absolute bottom-full left-1/2 mb-1 flex -translate-x-1/2 items-center gap-1.5 rounded-full px-2.5 py-1"
           style={{
-            background: "white",
+            background: tokenColor("card"),
             border: `1.5px solid ${colors.text}`,
             whiteSpace: "nowrap",
           }}
@@ -93,7 +94,7 @@ export function MapMarker({
             style={{ color: colors.text }}
           />
           <span
-            className="max-w-[120px] truncate text-[11px] font-semibold leading-none"
+            className="max-w-[120px] truncate text-2xs font-semibold leading-none"
             style={{ color: colors.text }}
           >
             {name}
@@ -128,8 +129,10 @@ export function MapMarker({
         >
           <path
             d="M17 39C17 39 32 23.5 32 14.5C32 6.492 25.284 0.5 17 0.5C8.716 0.5 2 6.492 2 14.5C2 23.5 17 39 17 39Z"
-            fill={active || highlighted ? colors.text : "white"}
-            stroke={colors.text}
+            style={{
+              fill: active || highlighted ? colors.text : tokenColor("card"),
+              stroke: colors.text,
+            }}
             strokeWidth={active || highlighted ? "0" : "1.5"}
           />
         </svg>
@@ -141,7 +144,9 @@ export function MapMarker({
             category={categoryKey}
             size={16}
             className="shrink-0"
-            style={{ color: active || highlighted ? "white" : colors.text }}
+            style={{
+              color: active || highlighted ? tokenColor("card") : colors.text,
+            }}
           />
         </div>
       </div>

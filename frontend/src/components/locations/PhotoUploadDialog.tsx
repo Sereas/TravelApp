@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { tokenColor } from "@/lib/design-tokens";
 import { ApiError } from "@/lib/api/transport";
 import type { ImageCropData } from "@/lib/api/types";
 
@@ -265,15 +266,15 @@ export function PhotoUploadDialog({
               showGrid={false}
               style={{
                 containerStyle: {
-                  borderRadius: "0.5rem",
+                  borderRadius: "calc(var(--radius) - 2px)",
                 },
                 cropAreaStyle: {
-                  border: "2px solid rgba(255,255,255,0.6)",
-                  borderRadius: "0.5rem",
+                  border: `2px solid ${tokenColor("scrim-foreground", 0.6)}`,
+                  borderRadius: "calc(var(--radius) - 2px)",
                 },
               }}
             />
-            <p className="absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/50 px-3 py-1 text-[11px] text-white/80 backdrop-blur-sm">
+            <p className="absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded-full bg-scrim/50 px-3 py-1 text-2xs text-scrim-foreground/80 backdrop-blur-sm">
               Drag to reposition &middot; Scroll to zoom
             </p>
           </div>
@@ -322,7 +323,7 @@ export function PhotoUploadDialog({
               paste from clipboard
             </span>
           </p>
-          <p className="text-[11px] text-muted-foreground/60">
+          <p className="text-2xs text-muted-foreground/60">
             JPEG, PNG, or WebP &middot; Max 5 MB &middot; Auto-resized for fast
             loading
           </p>

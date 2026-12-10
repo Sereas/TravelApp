@@ -28,6 +28,7 @@ import {
   type CategoryKey,
 } from "@/lib/location-constants";
 import { cn } from "@/lib/utils";
+import { tokenColor } from "@/lib/design-tokens";
 import { useReadOnly } from "@/lib/read-only-context";
 import { AnimatePresence, motion } from "motion/react";
 import { safeHttpUrl } from "@/lib/safe-url";
@@ -190,7 +191,7 @@ function BookingBadge({
     return (
       <button
         type="button"
-        className="shrink-0 inline-flex items-center gap-1 rounded-full border border-transparent px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground/40 opacity-0 transition-opacity group-hover:opacity-100 hover:text-muted-foreground hover:border-border/60 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="shrink-0 inline-flex items-center gap-1 rounded-full border border-transparent px-1.5 py-0.5 text-3xs font-medium text-muted-foreground/40 opacity-0 transition-opacity group-hover:opacity-100 hover:text-muted-foreground hover:border-border/60 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         aria-label="Mark as needs booking"
         onClick={(e) => {
           e.stopPropagation();
@@ -207,7 +208,7 @@ function BookingBadge({
   const badge = (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-bold transition-colors duration-150",
+        "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-3xs font-bold transition-colors duration-150",
         isDone
           ? "border-booking-done-border bg-booking-done-bg text-booking-done-text"
           : "border-booking-pending-border bg-booking-pending-bg text-booking-pending-text",
@@ -327,12 +328,12 @@ function InlineNoteEditor({
         placeholder="Add a note..."
       />
       {error && (
-        <p className="flex items-center gap-1 text-[11px] text-destructive">
+        <p className="flex items-center gap-1 text-2xs text-destructive">
           <CircleAlert size={10} className="shrink-0" />
           {error}
         </p>
       )}
-      <p className="text-[10px] text-muted-foreground/50">
+      <p className="text-3xs text-muted-foreground/50">
         {saving ? "Saving..." : "Esc to cancel \u00b7 \u2318Enter to save"}
       </p>
     </div>
@@ -358,7 +359,7 @@ interface RouteInfo {
   };
   idx: number;
   color: {
-    hex: string;
+    token: string;
   };
 }
 
@@ -371,8 +372,8 @@ interface ItineraryLocationRowProps {
   picking: boolean;
   pickSeq: number;
   routeInfos: RouteInfo[];
-  topConnectorHex: string | null;
-  bottomConnectorHex: string | null;
+  topConnectorColor: string | null;
+  bottomConnectorColor: string | null;
   currentOptionId: string | null;
   dayId: string;
   calculatingRouteId: string | null;
@@ -423,8 +424,8 @@ export function ItineraryLocationRow({
   picking,
   pickSeq,
   routeInfos,
-  topConnectorHex,
-  bottomConnectorHex,
+  topConnectorColor,
+  bottomConnectorColor,
   currentOptionId,
   dayId,
   calculatingRouteId,
@@ -541,7 +542,7 @@ export function ItineraryLocationRow({
     CATEGORY_OPTIONS.includes(optionLocation.location.category as CategoryKey)
       ? (optionLocation.location.category as CategoryKey)
       : "Other";
-  const catColor = CATEGORY_META[catKey].hexText;
+  const catColor = CATEGORY_META[catKey].color;
 
   // --- Handlers ---
 
@@ -622,9 +623,9 @@ export function ItineraryLocationRow({
             type="button"
             onClick={() => onTogglePick(optionLocation.id)}
             className={cn(
-              "flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold transition-all duration-200",
+              "flex h-6 w-6 items-center justify-center rounded-full text-3xs font-bold transition-all duration-200",
               picking
-                ? "bg-brand text-white shadow-md shadow-brand/30 scale-110"
+                ? "bg-brand text-brand-foreground shadow-md shadow-brand/30 scale-110"
                 : "border-2 border-dashed border-brand/30 text-brand/50 hover:border-brand hover:text-brand hover:scale-110"
             )}
           >
@@ -743,22 +744,22 @@ export function ItineraryLocationRow({
         <div
           className={cn(
             "flex-1 rounded-full transition-all duration-300",
-            topConnectorHex ? "w-[3px]" : "w-0"
+            topConnectorColor ? "w-[3px]" : "w-0"
           )}
-          style={{ backgroundColor: topConnectorHex ?? "transparent" }}
+          style={{ backgroundColor: topConnectorColor ?? "transparent" }}
         />
         <div
           className={cn(
             "shrink-0 rounded-full transition-all duration-300",
-            topConnectorHex || bottomConnectorHex
-              ? "h-3 w-3 ring-2 ring-white shadow-sm"
+            topConnectorColor || bottomConnectorColor
+              ? "h-3 w-3 ring-2 ring-card shadow-sm"
               : "h-2 w-2 border border-border/40"
           )}
           style={
-            topConnectorHex || bottomConnectorHex
+            topConnectorColor || bottomConnectorColor
               ? {
                   backgroundColor:
-                    topConnectorHex ?? bottomConnectorHex ?? undefined,
+                    topConnectorColor ?? bottomConnectorColor ?? undefined,
                 }
               : undefined
           }
@@ -766,9 +767,9 @@ export function ItineraryLocationRow({
         <div
           className={cn(
             "flex-1 rounded-full transition-all duration-300",
-            bottomConnectorHex ? "w-[3px]" : "w-0"
+            bottomConnectorColor ? "w-[3px]" : "w-0"
           )}
-          style={{ backgroundColor: bottomConnectorHex ?? "transparent" }}
+          style={{ backgroundColor: bottomConnectorColor ?? "transparent" }}
         />
       </div>
 
@@ -789,7 +790,7 @@ export function ItineraryLocationRow({
               ? "border-brand/30 bg-brand/5 shadow-md shadow-brand/10 ring-1 ring-brand/20"
               : expanded
                 ? "border-primary/20 bg-primary/5 shadow-sm"
-                : "border-border/40 bg-white hover:border-primary/10 hover:shadow-sm dark:border-card dark:bg-card"
+                : "border-border/40 bg-card hover:border-primary/10 hover:shadow-sm dark:border-card"
           )}
           onMouseEnter={() => onLocationHover?.(optionLocation.location_id)}
           onMouseLeave={() => onLocationHover?.(null)}
@@ -851,7 +852,7 @@ export function ItineraryLocationRow({
                         className="text-primary/40"
                       />
                     ) : (
-                      <span className="text-[9px] font-bold uppercase tracking-widest text-muted-foreground/40">
+                      <span className="text-4xs font-bold uppercase tracking-widest text-muted-foreground/40">
                         Spot
                       </span>
                     )}
@@ -859,14 +860,14 @@ export function ItineraryLocationRow({
                 )}
               </div>
               {routeInfos.length > 0 && (
-                <span className="absolute -bottom-1.5 -right-1.5 inline-flex items-center gap-0.5 rounded-full bg-white p-[3px] shadow-sm">
+                <span className="absolute -bottom-1.5 -right-1.5 inline-flex items-center gap-0.5 rounded-full bg-card p-[3px] shadow-sm">
                   {routeInfos.map((info) => (
                     <span
                       key={info.route.route_id}
-                      className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 text-[9px] font-bold"
+                      className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 text-4xs font-bold"
                       style={{
-                        borderColor: info.color.hex,
-                        color: info.color.hex,
+                        borderColor: tokenColor(info.color.token),
+                        color: tokenColor(info.color.token),
                       }}
                       title={`${info.route.transport_mode} route, stop ${info.idx + 1}`}
                     >
@@ -891,7 +892,7 @@ export function ItineraryLocationRow({
                 )}
                 {catKey !== "Other" && (
                   <span
-                    className="shrink-0 truncate text-[10px]"
+                    className="shrink-0 truncate text-3xs"
                     style={{ color: catColor }}
                   >
                     {catKey}
@@ -923,7 +924,7 @@ export function ItineraryLocationRow({
           ) : null}
 
           {readOnly ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-2 py-1 text-[10px] font-medium text-muted-foreground">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-2 py-1 text-3xs font-medium text-muted-foreground">
               <TIcon size={10} className="shrink-0" />
               <span className="w-[48px]">{tm.label}</span>
             </span>
@@ -932,7 +933,7 @@ export function ItineraryLocationRow({
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="touch-target inline-flex shrink-0 items-center gap-1 rounded-full border border-transparent bg-muted/60 px-2 py-1 text-[10px] font-medium text-muted-foreground transition-colors hover:border-primary/20 hover:bg-primary/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  className="touch-target inline-flex shrink-0 items-center gap-1 rounded-full border border-transparent bg-muted/60 px-2 py-1 text-3xs font-medium text-muted-foreground transition-colors hover:border-primary/20 hover:bg-primary/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   data-ol-time={optionLocation.id}
                   aria-label={`Time: ${tm.label}`}
                 >
@@ -1158,12 +1159,12 @@ export function ItineraryLocationRow({
             >
               <div
                 className="h-3 w-0.5 shrink-0 rounded-full"
-                style={{ backgroundColor: info.color.hex }}
+                style={{ backgroundColor: tokenColor(info.color.token) }}
               />
               <Icon
                 size={10}
                 className="shrink-0"
-                style={{ color: info.color.hex }}
+                style={{ color: tokenColor(info.color.token) }}
               />
               <span>
                 {isCalculatingLeg ? (

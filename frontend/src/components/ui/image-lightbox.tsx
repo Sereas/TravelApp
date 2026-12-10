@@ -44,7 +44,7 @@ export function ImageLightbox({ src, alt, open, onClose }: ImageLightboxProps) {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2, ease: [0.25, 1, 0.5, 1] }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/90 backdrop-blur-sm"
           onClick={onClose}
           role="dialog"
           aria-modal="true"
@@ -55,7 +55,7 @@ export function ImageLightbox({ src, alt, open, onClose }: ImageLightboxProps) {
             autoFocus
             type="button"
             onClick={onClose}
-            className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white/80 transition-colors hover:bg-white/20"
+            className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-scrim-foreground/10 text-scrim-foreground/80 transition-colors hover:bg-scrim-foreground/20"
             aria-label="Close image viewer"
           >
             <X size={20} />

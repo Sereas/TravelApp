@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import maplibregl, { NavigationControl, type Offset } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { resolveCssVars, tokenColor } from "@/lib/design-tokens";
 import { decodePolyline } from "./polylines";
 import { MapMarker } from "./MapMarker";
 import { LocationPopupCard } from "./LocationPopupCard";
@@ -543,7 +544,8 @@ export function ItineraryDayMap({
             sourceId,
             coords: allCoords,
           });
-          const color = route.color;
+          // MapLibre paint properties cannot read CSS variables.
+          const color = resolveCssVars(route.color);
 
           map.addSource(sourceId, {
             type: "geojson",
@@ -584,7 +586,7 @@ export function ItineraryDayMap({
               "line-cap": "round",
             },
             paint: {
-              "line-color": "#ffffff",
+              "line-color": resolveCssVars(tokenColor("card")),
               "line-width": 6,
               "line-opacity": 0.85,
             },
@@ -713,11 +715,11 @@ export function ItineraryDayMap({
           // Only place the label if we found a non-overlapping position
           if (bestPt) {
             const el = document.createElement("div");
-            const isDark = document.documentElement.classList.contains("dark");
+            el.className = "text-2xs font-medium";
             el.style.cssText =
-              `background:${isDark ? "hsl(20,20%,10%)" : "white"};color:${isDark ? "hsl(30,20%,85%)" : "#374151"};font-size:11px;font-weight:500;` +
-              `padding:2px 6px;border-radius:10px;border:1.5px solid ${color};` +
-              `white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,.12);`;
+              `background:${tokenColor("card")};color:${tokenColor("foreground")};` +
+              `padding:2px 6px;border-radius:var(--radius);border:1.5px solid ${color};` +
+              `white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px ${tokenColor("shadow-color", 0.12)};`;
             el.textContent = label;
             const labelMarker = new maplibregl.Marker({
               element: el,

@@ -92,7 +92,7 @@ export function CreateTripDialog({
       <DialogContent className="overflow-hidden p-0 sm:max-w-md">
         {/* Illustrated banner */}
         <div className="flex h-32 items-center justify-center bg-gradient-to-br from-brand-muted via-border to-primary/15">
-          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-white/80 shadow-sm backdrop-blur-sm">
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-card/80 shadow-sm backdrop-blur-sm">
             <Image
               src="/logo.svg"
               alt=""
@@ -173,7 +173,7 @@ export function CreateTripDialog({
               <button
                 type="submit"
                 disabled={loading}
-                className="cursor-pointer rounded-full bg-primary px-6 py-2 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                className="cursor-pointer rounded-full bg-primary px-6 py-2 text-sm font-semibold text-primary-foreground shadow-sm transition-all duration-200 hover:bg-primary-strong hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {loading ? "Creating…" : "Create trip"}
               </button>

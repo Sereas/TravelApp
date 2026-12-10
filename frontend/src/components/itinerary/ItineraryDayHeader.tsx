@@ -198,7 +198,7 @@ export function ItineraryDayHeader({
                 <div className="flex items-center gap-2">
                   <label
                     htmlFor={`sc-${currentOption.id}`}
-                    className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/50"
+                    className="text-3xs font-semibold uppercase tracking-widest text-muted-foreground/50"
                   >
                     From
                   </label>
@@ -224,7 +224,7 @@ export function ItineraryDayHeader({
                 <div className="flex items-center gap-2">
                   <label
                     htmlFor={`ec-${currentOption.id}`}
-                    className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/50"
+                    className="text-3xs font-semibold uppercase tracking-widest text-muted-foreground/50"
                   >
                     To
                   </label>
