@@ -1,8 +1,11 @@
 /// <reference types="vitest/globals" />
 import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import baseUserEvent from "@testing-library/user-event";
 import { chooseOption } from "@/test/select";
 import { AddLocationForm } from "./AddLocationForm";
+
+// delay: null skips the per-keystroke macrotask wait (slow CI runners hit the 5 s limit)
+const userEvent = baseUserEvent.setup({ delay: null });
 
 const mockAdd = vi.fn();
 const mockPreview = vi.fn();
@@ -125,7 +128,8 @@ describe("AddLocationForm", () => {
       });
     });
     expect(onAdded).toHaveBeenCalledWith(newLocation, null);
-  });
+    // Heavy flow (4 text fields + 2 Radix selects); CI runners run ~10x slower than local.
+  }, 15000);
 
   it("sends defaults for booking and category when not changed", async () => {
     mockAdd.mockResolvedValue({
@@ -172,7 +176,8 @@ describe("AddLocationForm", () => {
         category: "Other",
       });
     });
-  });
+    // Same CI-slowness headroom as the full-fields test above.
+  }, 15000);
 
   it("shows error banner on API failure", async () => {
     mockAdd.mockRejectedValue(new Error("Server error"));

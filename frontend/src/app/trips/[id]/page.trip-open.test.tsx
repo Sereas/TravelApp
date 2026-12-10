@@ -152,7 +152,11 @@ describe("trip page trip_opened", () => {
   });
 
   it("does not tag another trip's state with this trip's open", async () => {
-    m.getTrip.mockResolvedValue({ id: "other-trip", name: "Rome", role: "owner" });
+    m.getTrip.mockResolvedValue({
+      id: "other-trip",
+      name: "Rome",
+      role: "owner",
+    });
     render(<TripDetailPage />);
     await screen.findByText("trip view");
     await waitFor(() => expect(opened()).toHaveLength(1));
