@@ -683,7 +683,7 @@ export function LocationCard({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="touch-target h-7 w-7 shrink-0 rounded-full bg-scrim/20 text-scrim-foreground backdrop-blur-sm transition-opacity hover:bg-destructive/80 hover:text-scrim-foreground hover-hover:opacity-0 hover-hover:group-hover:opacity-100 hover-none:opacity-100"
+                    className="touch-target h-7 w-7 shrink-0 rounded-full bg-scrim/20 text-scrim-foreground backdrop-blur-sm transition-opacity hover:bg-destructive/80 hover:text-destructive-foreground hover-hover:opacity-0 hover-hover:group-hover:opacity-100 hover-none:opacity-100"
                     aria-label="Delete location"
                     onClick={() => onDelete?.()}
                   >

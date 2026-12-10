@@ -1,6 +1,8 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import config from "./tailwind.config";
+import { cn } from "./src/lib/utils";
+import { FONT_SIZE_TOKENS, SHADOW_TOKENS } from "./src/lib/design-tokens";
 import {
   GLOBALS_CSS_PATH,
   parseCssTokens,
@@ -32,7 +34,7 @@ describe("parseCssTokens", () => {
         --card: 0 0% 100%; /* comment } with a brace */
         --route-1: 213 55% 62%;
         --text-2xs: 0.6875rem;
-        --shadow-up: 0 -4px 12px hsl(var(--shadow-color) / 0.06);
+        --shadow-up: 0 -4px 12px hsl(var(--shade) / 0.06);
         --radius: 0.625rem;
       }
       .dark { --card: 20 20% 10%; --extra: 1 2% 3%; }
@@ -43,6 +45,12 @@ describe("parseCssTokens", () => {
     });
     expect(parsed.fontSize).toEqual({ "2xs": "var(--text-2xs)" });
     expect(parsed.boxShadow).toEqual({ up: "var(--shadow-up)" });
+  });
+
+  it("reads a last declaration that has no semicolon", () => {
+    expect(
+      parseCssTokens(":root { --a: 1 2% 3%; --b: 4 5% 6% }").colors
+    ).toHaveProperty(["b"]);
   });
 
   it("fails loudly when there is no :root block", () => {
@@ -69,7 +77,7 @@ describe("globals.css tokens", () => {
       "booking-pending-border",
       "category-museum-bg",
       "avatar-8-border",
-      "topo-8-outer",
+      "cover-8-outer",
       "scrim",
       "scrim-foreground",
       "warning",
@@ -126,11 +134,34 @@ describe("globals.css tokens", () => {
     expect(missing).toEqual([]);
   });
 
+  it("gives cn() the same font-size and shadow names as globals.css", () => {
+    expect([...FONT_SIZE_TOKENS].sort()).toEqual(
+      Object.keys(tokens.fontSize).sort()
+    );
+    expect([...SHADOW_TOKENS].sort()).toEqual(
+      Object.keys(tokens.boxShadow).sort()
+    );
+    for (const size of FONT_SIZE_TOKENS) {
+      expect(cn(`text-${size} text-foreground`)).toBe(
+        `text-${size} text-foreground`
+      );
+    }
+    expect(cn("shadow-up shadow-brand/30")).toBe("shadow-up shadow-brand/30");
+    expect(cn("text-2xs text-sm")).toBe("text-sm");
+  });
+
+  it("keeps colour tokens out of the text- and shadow- prefixes", () => {
+    const clashing = Object.keys(tokens.colors).filter((name) =>
+      /^(text|shadow)-/.test(name)
+    );
+    expect(clashing).toEqual([]);
+  });
+
   it("defines every token the code builds by name at runtime", () => {
     const built = [
       ...[1, 2, 3, 4, 5].map((n) => `route-${n}`),
       ...[1, 2, 3, 4, 5, 6, 7, 8].flatMap((n) =>
-        ["inner", "mid", "outer"].map((ring) => `topo-${n}-${ring}`)
+        ["inner", "mid", "outer"].map((ring) => `cover-${n}-${ring}`)
       ),
       ...[1, 2, 3, 4, 5, 6, 7, 8].flatMap((n) =>
         ["bg", "text", "border"].map((part) => `avatar-${n}-${part}`)

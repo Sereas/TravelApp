@@ -70,8 +70,8 @@ export function MapMarker({
         pointerEvents: "none",
         filter:
           active || highlighted
-            ? `drop-shadow(0 2px 8px ${tokenColor("shadow-color", 0.3)})`
-            : `drop-shadow(0 1px 4px ${tokenColor("shadow-color", 0.18)})`,
+            ? `drop-shadow(0 2px 8px ${tokenColor("shade", 0.3)})`
+            : `drop-shadow(0 1px 4px ${tokenColor("shade", 0.18)})`,
         transition: "filter 200ms ease-out",
       }}
       title={name}
@@ -145,7 +145,11 @@ export function MapMarker({
             size={16}
             className="shrink-0"
             style={{
-              color: active || highlighted ? tokenColor("card") : colors.text,
+              // White on the filled pin in either theme.
+              color:
+                active || highlighted
+                  ? tokenColor("scrim-foreground")
+                  : colors.text,
             }}
           />
         </div>

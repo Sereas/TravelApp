@@ -30,3 +30,12 @@ export function resolveCssVars(value: string): string {
     return resolved || match;
   });
 }
+
+/**
+ * The `--text-*` and `--shadow-*` token names in globals.css, for `cn()`:
+ * tailwind-merge can't tell `text-xs-plus` (a size) from `text-foreground`
+ * (a colour) without them. tailwind.tokens.test.ts fails if these drift
+ * from globals.css.
+ */
+export const FONT_SIZE_TOKENS = ["4xs", "3xs", "2xs", "xs-plus", "md"];
+export const SHADOW_TOKENS = ["up"];

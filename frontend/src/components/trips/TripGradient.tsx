@@ -9,11 +9,11 @@ import { tokenColor } from "@/lib/design-tokens";
  * Seeded by trip name. Subtle, decorative, map-aesthetic.
  */
 
-// Contour colours: the `--topo-N-inner|mid|outer` tokens in globals.css
+// Contour colours: the `--cover-N-inner|mid|outer` tokens in globals.css
 // (sage, dusty blue, clay, moss, lavender, teal, sand, slate).
 const LINE_PALETTES = Array.from({ length: 8 }, (_, i) =>
   (["inner", "mid", "outer"] as const).map((ring) =>
-    tokenColor(`topo-${i + 1}-${ring}`)
+    tokenColor(`cover-${i + 1}-${ring}`)
   )
 );
 

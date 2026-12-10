@@ -72,11 +72,11 @@ describe("TripGradient", () => {
     expect(path.getAttribute("style")).toMatch(/stroke:/);
   });
 
-  it("paths use the topo colour tokens", () => {
+  it("paths use the cover colour tokens", () => {
     const { container } = render(<TripGradient name="Bali" />);
     const path = container.querySelector("path")!;
     expect(path.getAttribute("style")).toMatch(
-      /stroke: hsl\(var\(--topo-[1-8]-(inner|mid|outer)\)\)/
+      /stroke: hsl\(var\(--cover-[1-8]-(inner|mid|outer)\)\)/
     );
   });
 

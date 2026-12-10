@@ -209,7 +209,9 @@ Every colour, extra font size and extra shadow is defined **once**, in `src/app/
 | Use in JSX                 | any component                                 | Class names: `bg-card`, `text-2xs`, `shadow-up`                                             | No palette classes (`bg-slate-100`, `text-white`), no arbitrary values (`text-[11px]`, `bg-[#fff]`, `rounded-[5px]`).                                                  |
 | Use where a class can't go | `src/lib/design-tokens.ts`                    | `tokenColor("route-1", 0.5)` → `hsl(var(--route-1) / 0.5)`; `resolveCssVars()` for MapLibre | Inline styles, SVG `style`, hand-built DOM, map layers.                                                                                                                |
 
-**Add a token:** add `--my-token: H S% L%;` to `:root` (and `.dark` if it differs), with a comment saying where it is used. Restart `npm run dev`, then use `bg-my-token`. Nothing to register.
+**Add a token:** add `--my-token: H S% L%;` to `:root` (and `.dark` if it differs), with a comment saying where it is used. Restart `npm run dev`, then use `bg-my-token`. A new `--text-*` or `--shadow-*` token also goes in `FONT_SIZE_TOKENS` / `SHADOW_TOKENS` (`lib/design-tokens.ts`) so `cn()` merges it correctly; a test fails until it does. Don't start a colour token's name with `text-` or `shadow-`.
+
+**Scope:** colours, font sizes and families, radii and shadows. Spacing and sizes (`p-[3px]`, `max-w-[120px]`) and opacity steps (`bg-primary/[0.04]`) may still be arbitrary.
 
 **Guards (CI: `frontend-lint` and `frontend-test`):**
 
@@ -277,14 +279,20 @@ These are domain-specific and live alongside the core tokens in `globals.css`:
 | **Booking status** | Done vs. pending badges                             | `booking-{done\|pending}-{bg\|text\|border}` |
 | **Categories**     | Chip, icon and photo placeholder per location type  | `category-{slug}-{bg\|text\|tint}`           |
 | **Avatars**        | Trip member initials (`PartyMemberPicker`)          | `avatar-{1-8}-{bg\|text\|border}`            |
-| **Trip covers**    | Contour lines (`TripGradient`)                      | `topo-{1-8}-{inner\|mid\|outer}`             |
+| **Trip covers**    | Contour lines (`TripGradient`)                      | `cover-{1-8}-{inner\|mid\|outer}`            |
 | **Overlays**       | Dimmed backdrop and photo scrims, text on them      | `scrim`, `scrim-foreground`                  |
-| **Shadows**        | Colour of every shadow (use with an alpha)          | `shadow-color`                               |
+| **Shadows**        | Colour of every shadow (use with an alpha)          | `shade`                                      |
 | **Warning**        | Inline warning text                                 | `warning`                                    |
 
 ### Category Colors
 
-Location categories (Museum, Restaurant, Beach, etc.) each have three tokens in `globals.css`: `--category-{slug}-bg` (chip fill), `-text` (label and icon) and `-tint` (start of the photo placeholder gradient, which ends on `-bg`). `CATEGORY_META` in `location-constants.ts` only names the classes (`bg`, `text`, `gradient`, `dot`) and the inline colour (`color`). Change a category's colour in `globals.css`, nowhere else.
+Each of the 23 categories has three tokens in `globals.css`. Change a category's colour there, nowhere else. `CATEGORY_META` (`location-constants.ts`) only names the classes.
+
+| Token                  | Used for                                                          | `CATEGORY_META` field  |
+| ---------------------- | ----------------------------------------------------------------- | ---------------------- |
+| `category-{slug}-bg`   | Chip fill; end of the photo placeholder gradient                  | `bg`                   |
+| `category-{slug}-text` | Chip label, icon, map pin, filter dot (≥4.5:1 on `-bg` and white) | `text`, `dot`, `color` |
+| `category-{slug}-tint` | Start of the photo placeholder gradient                           | `gradient`             |
 
 ---
 
@@ -292,7 +300,7 @@ Location categories (Museum, Restaurant, Beach, etc.) each have three tokens in 
 
 **Font:** Inter (Google Fonts), loaded via `next/font` with `--font-sans` CSS variable.
 
-**Scale:** Tailwind defaults (`text-xs` 12px through `text-2xl`), plus five steps defined in `globals.css` that the app already used as arbitrary values. They are to be merged into fewer steps:
+**Scale:** Tailwind defaults (`text-xs` 12px through `text-2xl`), plus five steps defined in `globals.css` that the app already used as arbitrary values. Merging them (9 and 10 → one step, 13 → 12 or 14, 15 → 16) is on the design-system Roadmap:
 
 | Class          | Size | Used for                                         |
 | -------------- | ---- | ------------------------------------------------ |
@@ -465,7 +473,7 @@ Before delivering any UI change:
 - [ ] Checked `frontend/design-antipatterns/ANTIPATTERNS.md` — no documented anti-patterns repeated
 - [ ] User flow analyzed — click count is minimal for the primary action
 - [ ] Every colour, font size, radius and shadow comes from a token (`npm run lint` passes the `design-tokens` rule)
-- [ ] Works in both light and dark mode
+- [ ] Works in both light and dark mode (dark mode is not shipped yet; the category, avatar and cover palettes are light-only)
 - [ ] Responsive at mobile (375px), tablet (768px), and desktop (1024px+)
 - [ ] Touch targets are 44x44 minimum (use `touch-target` class)
 - [ ] Hover states gated behind `hover-hover:` variant

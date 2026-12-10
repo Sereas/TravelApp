@@ -719,7 +719,7 @@ export function ItineraryDayMap({
             el.style.cssText =
               `background:${tokenColor("card")};color:${tokenColor("foreground")};` +
               `padding:2px 6px;border-radius:var(--radius);border:1.5px solid ${color};` +
-              `white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px ${tokenColor("shadow-color", 0.12)};`;
+              `white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px ${tokenColor("shade", 0.12)};`;
             el.textContent = label;
             const labelMarker = new maplibregl.Marker({
               element: el,

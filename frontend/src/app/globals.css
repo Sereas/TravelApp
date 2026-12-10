@@ -83,16 +83,17 @@
     --booking-pending-text: 36 70% 30%;
     --booking-pending-border: 36 50% 82%;
 
-    /* Inline warning text (duplicate place name). Amber-600: 3.2:1 on white,
-       below 4.5:1, kept as-is until the colour pass (Roadmap). */
-    --warning: 32.1 94.6% 43.7%;
+    /* Inline warning text (duplicate place name). Amber-700: 5:1 on white
+       (amber-600 before: 3.2:1). Text colour only; never a fill under white text. */
+    --warning: 26 90.5% 37.1%;
 
     /* Dark overlay behind dialogs and on photos, and the text/icons placed on it. */
     --scrim: 0 0% 0%;
     --scrim-foreground: 0 0% 100%;
 
-    /* Colour of every drop shadow. Use with an alpha: hsl(var(--shadow-color) / 0.1). */
-    --shadow-color: 0 0% 0%;
+    /* Colour of every drop shadow (not prefixed shadow-, which would make it a
+       box-shadow class). Use with an alpha: hsl(var(--shade) / 0.1). */
+    --shade: 0 0% 0%;
 
     /* Location categories: chip fill (bg), icon and label (text), photo placeholder
        gradient start (tint; the gradient ends on bg). Same values as the Tailwind
@@ -175,7 +176,7 @@
     --category-historic-tint: 48 96.6% 76.7%;
     /* Market */
     --category-market-bg: 33.3 100% 96.5%;
-    --category-market-text: 20.5 90.2% 48.2%;
+    --category-market-text: 20.5 90.2% 39%; /* darker than orange-600 (3.4:1 on its chip) for 4.9:1; now close to restaurant, colour pass will separate them */
     --category-market-tint: 34.3 100% 91.8%;
     /* Nightlife */
     --category-nightlife-bg: 289.1 100% 97.8%;
@@ -218,37 +219,37 @@
 
     /* Trip cover contour lines (TripGradient), inner to outer ring */
     /* sage */
-    --topo-1-inner: 135 15.8% 60.4%;
-    --topo-1-mid: 138.8 20.3% 69%;
-    --topo-1-outer: 145.7 24.6% 77.6%;
+    --cover-1-inner: 135 15.8% 60.4%;
+    --cover-1-mid: 138.8 20.3% 69%;
+    --cover-1-outer: 145.7 24.6% 77.6%;
     /* dusty blue */
-    --topo-2-inner: 204.4 25.5% 58.4%;
-    --topo-2-mid: 205.4 31.3% 67.5%;
-    --topo-2-outer: 204.5 34.9% 75.3%;
+    --cover-2-inner: 204.4 25.5% 58.4%;
+    --cover-2-mid: 205.4 31.3% 67.5%;
+    --cover-2-outer: 204.5 34.9% 75.3%;
     /* clay */
-    --topo-3-inner: 20 22% 57.3%;
-    --topo-3-mid: 21.8 25.9% 66.7%;
-    --topo-3-outer: 22.9 32.8% 74.9%;
+    --cover-3-inner: 20 22% 57.3%;
+    --cover-3-mid: 21.8 25.9% 66.7%;
+    --cover-3-outer: 22.9 32.8% 74.9%;
     /* moss */
-    --topo-4-inner: 96.9 11.4% 55.3%;
-    --topo-4-mid: 100 13.2% 64.3%;
-    --topo-4-outer: 103.6 15.7% 72.5%;
+    --cover-4-inner: 96.9 11.4% 55.3%;
+    --cover-4-mid: 100 13.2% 64.3%;
+    --cover-4-outer: 103.6 15.7% 72.5%;
     /* lavender */
-    --topo-5-inner: 270 15.8% 60.4%;
-    --topo-5-mid: 272 18.8% 68.6%;
-    --topo-5-outer: 270 20.3% 76.9%;
+    --cover-5-inner: 270 15.8% 60.4%;
+    --cover-5-mid: 272 18.8% 68.6%;
+    --cover-5-outer: 270 20.3% 76.9%;
     /* teal */
-    --topo-6-inner: 180 10.8% 52.9%;
-    --topo-6-mid: 180 13.8% 63.1%;
-    --topo-6-outer: 180 18.1% 71.8%;
+    --cover-6-inner: 180 10.8% 52.9%;
+    --cover-6-mid: 180 13.8% 63.1%;
+    --cover-6-outer: 180 18.1% 71.8%;
     /* sand */
-    --topo-7-inner: 40 22% 57.3%;
-    --topo-7-mid: 38.2 25.9% 66.7%;
-    --topo-7-outer: 41.1 30.6% 75.7%;
+    --cover-7-inner: 40 22% 57.3%;
+    --cover-7-mid: 38.2 25.9% 66.7%;
+    --cover-7-outer: 41.1 30.6% 75.7%;
     /* slate */
-    --topo-8-inner: 240 11.2% 58%;
-    --topo-8-mid: 240 13.1% 67.1%;
-    --topo-8-outer: 240 16.4% 76.1%;
+    --cover-8-inner: 240 11.2% 58%;
+    --cover-8-mid: 240 13.1% 67.1%;
+    --cover-8-outer: 240 16.4% 76.1%;
 
     /* Font sizes below the Tailwind scale (text-xs is 12px), as used today.
        Class names: text-4xs … text-md. Merging these is Roadmap work. */
@@ -259,7 +260,7 @@
     --text-md: 0.9375rem; /* 15px: trip and place card titles */
 
     /* Shadows that Tailwind's shadow-sm…xl don't cover. Class: shadow-up. */
-    --shadow-up: 0 -4px 12px hsl(var(--shadow-color) / 0.06); /* sticky footer bar */
+    --shadow-up: 0 -4px 12px hsl(var(--shade) / 0.06); /* sticky footer bar */
   }
 
   .dark {
@@ -509,13 +510,13 @@
     background: hsl(var(--card));
     border-radius: 12px;
     border: 1px solid hsl(var(--border) / 0.5);
-    box-shadow: 0 1px 3px hsl(var(--shadow-color) / 0.06);
+    box-shadow: 0 1px 3px hsl(var(--shade) / 0.06);
   }
 
   /* Hover — pointer devices only: subtle lift + background tint */
   @media (hover: hover) {
     .ticket-card:not([aria-current="date"]):hover {
-      box-shadow: 0 2px 6px hsl(var(--shadow-color) / 0.1);
+      box-shadow: 0 2px 6px hsl(var(--shade) / 0.1);
       background: hsl(var(--muted));
     }
   }
@@ -626,8 +627,8 @@
   border-radius: 12px !important;
   overflow: hidden;
   box-shadow:
-    0 4px 24px hsl(var(--shadow-color) / 0.12),
-    0 1px 4px hsl(var(--shadow-color) / 0.06) !important;
+    0 4px 24px hsl(var(--shade) / 0.12),
+    0 1px 4px hsl(var(--shade) / 0.06) !important;
   border: none !important;
 }
 
@@ -646,7 +647,7 @@
   font-size: 14px;
   line-height: 1;
   color: hsl(var(--foreground));
-  box-shadow: 0 1px 3px hsl(var(--shadow-color) / 0.1);
+  box-shadow: 0 1px 3px hsl(var(--shade) / 0.1);
   transition: background 150ms;
 }
 
