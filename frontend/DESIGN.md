@@ -229,19 +229,20 @@ Colors are defined as HSL CSS variables in `globals.css` with light and dark mod
 
 **Core palette intent:**
 
-| Token                                    | Role                    | When to Use                                                          |
-| ---------------------------------------- | ----------------------- | -------------------------------------------------------------------- |
-| `background`                             | Page canvas             | Page-level background only.                                          |
-| `foreground`                             | Primary text            | Body text, headings.                                                 |
-| `card` / `card-foreground`               | Elevated surfaces       | Cards, panels, popover bodies.                                       |
-| `primary` / `primary-strong`             | CTA / main action       | Buttons, active states, primary links. Brown tone.                   |
-| `brand` / `brand-muted` / `brand-strong` | Secondary accent        | Active tabs, focus rings, selected states, highlights. Forest green. |
-| `secondary`                              | Low-emphasis action     | Secondary buttons, toggle backgrounds.                               |
-| `muted` / `muted-foreground`             | De-emphasized           | Disabled states, helper text, empty state text.                      |
-| `accent`                                 | Tertiary highlight      | Badges, decorative accents. Warm tone.                               |
-| `destructive`                            | Danger / error          | Delete buttons, error messages, validation.                          |
-| `border` / `input`                       | Borders and form fields | Dividers, card borders, input outlines.                              |
-| `ring`                                   | Focus indicator         | Keyboard focus rings. Same hue as `brand`.                           |
+| Token                                    | Role                | When to Use                                                          |
+| ---------------------------------------- | ------------------- | -------------------------------------------------------------------- |
+| `background`                             | Page canvas         | Page-level background only.                                          |
+| `foreground`                             | Primary text        | Body text, headings.                                                 |
+| `card` / `card-foreground`               | Elevated surfaces   | Cards, panels, popover bodies.                                       |
+| `primary` / `primary-strong`             | CTA / main action   | Buttons, active states, primary links. Brown tone.                   |
+| `brand` / `brand-muted` / `brand-strong` | Secondary accent    | Active tabs, focus rings, selected states, highlights. Forest green. |
+| `secondary`                              | Low-emphasis action | Secondary buttons, toggle backgrounds.                               |
+| `muted` / `muted-foreground`             | De-emphasized       | Disabled states, helper text, empty state text.                      |
+| `accent`                                 | Tertiary highlight  | Badges, decorative accents. Warm tone.                               |
+| `destructive`                            | Danger / error      | Delete buttons, error messages, validation.                          |
+| `border`                                 | Dividers            | Dividers and card borders only. Too light (~1.3:1) for a control.    |
+| `input`                                  | Control boundary    | Outlines of inputs and outline buttons: keep ≥3:1 (WCAG 1.4.11).     |
+| `ring`                                   | Focus indicator     | Keyboard focus rings. Same hue as `brand`.                           |
 
 **Never** use `primary` where `brand` is intended or vice versa. Primary (brown) is for CTAs and action elements. Brand (green) is for selection states, active indicators, and the app's identity color.
 

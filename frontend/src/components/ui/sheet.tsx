@@ -41,7 +41,7 @@ const SheetOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-black/60 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+      "fixed inset-0 z-50 bg-black/60 backdrop-blur-sm ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
       className
     )}
     {...props}
@@ -88,7 +88,7 @@ const SheetContent = React.forwardRef<
         // - `pb-safe-b` — absorb the home-indicator safe-area by default.
         //   Every sheet consumer is automatically safe-area correct.
         // - `data-[state=*]` — slide-from-bottom animations via Radix.
-        "fixed bottom-0 left-0 right-0 z-50 flex w-full max-w-full flex-col gap-2 border-t border-border bg-card pb-safe-b shadow-xl duration-200 max-h-[90dvh] rounded-t-2xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
+        "fixed bottom-0 left-0 right-0 z-50 flex w-full max-w-full flex-col gap-2 border-t border-border bg-card pb-safe-b shadow-xl duration-200 max-h-[90dvh] rounded-t-2xl ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
         keepMounted && "data-[state=closed]:hidden",
         scrollLocked && "touch-none overflow-hidden",
         !scrollLocked && "overflow-y-auto",

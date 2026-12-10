@@ -37,7 +37,7 @@
     --accent: 24 42% 72%;
     --accent-foreground: 20 18% 22%;
 
-    --destructive: 6 72% 48%; /* 4.9:1 with white; was 56% (3.95:1) */
+    --destructive: 6 72% 44%; /* white 5.7:1; on bg-destructive/10 4.6:1; was 56% (3.95:1) */
     --destructive-foreground: 0 0% 100%;
 
     --border: 24 14% 89%;
@@ -62,9 +62,11 @@
     --time-evening-bg: 280 60% 96%;
     --time-evening-text: 280 50% 30%;
     --time-evening-border: 280 40% 88%;
-    --time-night-bg: 220 20% 16%;
-    --time-night-text: 220 20% 85%; /* 9.1:1 on night bg; was 35% (1.97:1) */
-    --time-night-border: 220 15% 25%;
+    /* Light tint + dark text like the other periods: the text token is also the
+       Night icon colour on the page (ItineraryDayTimeline). Was 16% bg / 35% text (1.97:1). */
+    --time-night-bg: 220 30% 95%;
+    --time-night-text: 220 35% 30%; /* 8.6:1 on badge, 9.3:1 on background */
+    --time-night-border: 220 20% 86%;
 
     /* Route palette — desaturated / dusty tones */
     --route-1: 213 55% 62%;

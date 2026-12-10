@@ -214,7 +214,7 @@ export function ItineraryDayHeader({
                         starting_city: nextValue,
                       });
                     }}
-                    className="w-32 rounded-lg border-border/40 bg-card text-sm font-medium shadow-sm transition-colors focus-within:border-primary/30 sm:w-36"
+                    className="w-32 rounded-lg border-input bg-card text-sm font-medium shadow-sm transition-colors focus-within:border-primary/30 sm:w-36"
                   />
                 </div>
                 <ArrowRight
@@ -240,7 +240,7 @@ export function ItineraryDayHeader({
                         ending_city: nextValue,
                       });
                     }}
-                    className="w-32 rounded-lg border-border/40 bg-card text-sm font-medium shadow-sm transition-colors focus-within:border-primary/30 sm:w-36"
+                    className="w-32 rounded-lg border-input bg-card text-sm font-medium shadow-sm transition-colors focus-within:border-primary/30 sm:w-36"
                   />
                 </div>
               </div>
