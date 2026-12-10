@@ -260,7 +260,7 @@ describe("SharedTripPage", () => {
 
     // Friendly fallback is shown instead.
     expect(
-      screen.getByText(/no locations added to this trip yet/i)
+      screen.getByText(/no places added to this trip yet/i)
     ).toBeInTheDocument();
   });
 

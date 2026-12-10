@@ -75,6 +75,27 @@ describe("ItineraryDayTimeline", () => {
     expect(screen.getByText(/No stops planned yet/i)).toBeInTheDocument();
   });
 
+  it("empty state points at the real 'Add locations' button when the user can add", () => {
+    renderTimeline([], { canAddLocations: true });
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === "P" &&
+          /use add locations above to put places on this day/i.test(
+            el.textContent ?? ""
+          )
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/unscheduled panel/i)).not.toBeInTheDocument();
+  });
+
+  it("empty state shows no add hint when the user cannot add (read-only)", () => {
+    renderTimeline([], { canAddLocations: false });
+    expect(screen.getByText(/No stops planned yet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/add locations/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/unscheduled panel/i)).not.toBeInTheDocument();
+  });
+
   it("groups stops into time-of-day sections", () => {
     renderTimeline([
       stop("ol-1", "Cafe de Flore", 0, "morning"),

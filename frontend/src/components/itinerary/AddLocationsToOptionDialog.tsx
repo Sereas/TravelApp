@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@/components/ui/button";
+import { SelectField } from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -121,6 +122,11 @@ function buildGoogleItems(
 
 // Easing from /animate skill — natural deceleration
 const EASE_OUT_QUART = [0.25, 1, 0.5, 1] as const;
+
+const CATEGORY_SELECT_OPTIONS = CATEGORY_OPTIONS.map((cat) => ({
+  value: cat,
+  label: cat,
+}));
 
 // ---------------------------------------------------------------------------
 // Component
@@ -624,20 +630,19 @@ export function AddLocationsToOptionDialog({
 
                 <div className="flex items-center gap-3">
                   <div className="flex-1">
-                    <label className="mb-1 block text-2xs font-medium uppercase tracking-wider text-muted-foreground/70">
+                    <label
+                      htmlFor="add-to-plan-category"
+                      className="mb-1 block text-2xs font-medium uppercase tracking-wider text-muted-foreground/70"
+                    >
                       Category
                     </label>
-                    <select
+                    <SelectField
+                      id="add-to-plan-category"
                       value={category}
-                      onChange={(e) => setCategory(e.target.value)}
-                      className="h-8 w-full rounded-lg border border-input bg-background px-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                    >
-                      {CATEGORY_OPTIONS.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
+                      options={CATEGORY_SELECT_OPTIONS}
+                      onValueChange={setCategory}
+                      className="h-8 rounded-lg px-2 text-sm focus-visible:ring-ring/40 focus-visible:ring-offset-0"
+                    />
                   </div>
                   <div className="pt-4">
                     <Button

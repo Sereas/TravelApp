@@ -1,6 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { UserNav } from "./UserNav";
+import { SharedTripCta } from "./SharedTripCta";
 
 /**
  * Site-wide sticky header.
@@ -32,7 +33,10 @@ export function SiteHeader() {
             <span className="text-brand">Travel</span>
           </span>
         </Link>
-        <UserNav />
+        <div className="flex items-center gap-2">
+          <SharedTripCta />
+          <UserNav />
+        </div>
       </div>
     </header>
   );

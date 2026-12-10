@@ -6,6 +6,7 @@ import { ImageLightbox } from "@/components/ui/image-lightbox";
 import { CategoryIcon } from "@/components/locations/CategoryIcon";
 import { LoadingSpinner } from "@/components/feedback/LoadingSpinner";
 import { SaveStatus } from "@/components/feedback/SaveStatus";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -191,7 +192,7 @@ function BookingBadge({
     return (
       <button
         type="button"
-        className="shrink-0 inline-flex items-center gap-1 rounded-full border border-transparent px-1.5 py-0.5 text-3xs font-medium text-muted-foreground/40 opacity-0 transition-opacity group-hover:opacity-100 hover:text-muted-foreground hover:border-border/60 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="shrink-0 inline-flex items-center gap-1 rounded-full border border-transparent px-1.5 py-0.5 text-3xs font-medium text-muted-foreground/40 opacity-0 transition-opacity hover:text-muted-foreground hover:border-border/60 focus-visible:opacity-100 hover-none:text-muted-foreground/70 hover-none:opacity-100 hover-hover:group-hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         aria-label="Mark as needs booking"
         onClick={(e) => {
           e.stopPropagation();
@@ -363,6 +364,54 @@ interface RouteInfo {
   };
 }
 
+const ROUTE_MODE_ADJECTIVE: Record<string, string> = {
+  walk: "walking",
+  drive: "driving",
+  transit: "transit",
+};
+
+function joinRouteNames(infos: RouteInfo[]): string {
+  const names = infos.map(
+    (i) =>
+      ROUTE_MODE_ADJECTIVE[i.route.transport_mode] ?? i.route.transport_mode
+  );
+  const list =
+    names.length > 1
+      ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+      : names[0];
+  return `the ${list} ${infos.length > 1 ? "routes" : "route"}`;
+}
+
+/**
+ * What removing this stop does to the routes it belongs to, mirroring the
+ * `remove_location_from_option` RPC: a route left with fewer than two stops
+ * is deleted; a longer one loses the stop and is recalculated.
+ */
+export function describeRouteImpact(routeInfos: RouteInfo[]): string {
+  const deleted = routeInfos.filter(
+    (i) => i.route.option_location_ids.length - 1 < 2
+  );
+  const shortened = routeInfos.filter(
+    (i) => i.route.option_location_ids.length - 1 >= 2
+  );
+  const parts: string[] = [];
+  if (deleted.length > 0) {
+    parts.push(
+      `This also deletes ${joinRouteNames(deleted)}, which ${
+        deleted.length > 1 ? "need" : "needs"
+      } at least two stops.`
+    );
+  }
+  if (shortened.length > 0) {
+    parts.push(
+      `It is also taken out of ${joinRouteNames(shortened)}, which ${
+        shortened.length > 1 ? "are" : "is"
+      } recalculated.`
+    );
+  }
+  return parts.join(" ");
+}
+
 interface ItineraryLocationRowProps {
   optionLocation: ItineraryOptionLocation;
   expanded: boolean;
@@ -451,6 +500,22 @@ export function ItineraryLocationRow({
 }: ItineraryLocationRowProps) {
   const readOnly = useReadOnly();
   const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  // Hidden until row hover on pointer devices; always shown (quietly) on
+  // touch, where there is no hover to reveal it.
+  const removeButton = (onRemove: () => void) => (
+    <button
+      type="button"
+      className="shrink-0 rounded text-muted-foreground/30 opacity-0 transition hover:text-destructive focus-visible:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring hover-none:text-muted-foreground/70 hover-none:opacity-100 hover-hover:group-hover:opacity-100"
+      aria-label={`Remove ${optionLocation.location.name}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onRemove();
+      }}
+    >
+      <X size={13} />
+    </button>
+  );
 
   // --- Note editing state ---
   const [editingNote, setEditingNote] = useState(false);
@@ -987,19 +1052,34 @@ export function ItineraryLocationRow({
             </DropdownMenu>
           )}
 
-          {!readOnly && !isPickMode && currentOptionId && (
-            <button
-              type="button"
-              className="shrink-0 text-muted-foreground/30 opacity-0 transition hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 focus-visible:text-destructive focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded"
-              aria-label={`Remove ${optionLocation.location.name}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                onRemoveLocation(dayId, currentOptionId, optionLocation.id);
-              }}
-            >
-              <X size={13} />
-            </button>
-          )}
+          {!readOnly &&
+            !isPickMode &&
+            currentOptionId &&
+            (routeInfos.length > 0 ? (
+              // Part of a route: removing it also changes or deletes the
+              // route, so ask first. The wrapper keeps clicks and keys in
+              // the (portalled) dialog from bubbling to the row.
+              <span
+                className="contents"
+                onClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => event.stopPropagation()}
+              >
+                <ConfirmDialog
+                  trigger={removeButton(() => {})}
+                  title={`Remove ${optionLocation.location.name} from this day?`}
+                  description={describeRouteImpact(routeInfos)}
+                  confirmLabel="Remove"
+                  variant="destructive"
+                  onConfirm={() =>
+                    onRemoveLocation(dayId, currentOptionId, optionLocation.id)
+                  }
+                />
+              </span>
+            ) : (
+              removeButton(() =>
+                onRemoveLocation(dayId, currentOptionId, optionLocation.id)
+              )
+            ))}
         </div>
 
         {bookingSave.status !== "idle" && (
@@ -1074,7 +1154,7 @@ export function ItineraryLocationRow({
                     {canEditNote && (
                       <Pencil
                         size={11}
-                        className="absolute right-0 top-0.5 text-muted-foreground/30 opacity-0 transition-opacity group-hover/note:opacity-100"
+                        className="absolute right-0 top-0.5 text-muted-foreground/30 opacity-0 transition-opacity hover-none:opacity-100 hover-hover:group-hover/note:opacity-100"
                       />
                     )}
                   </div>

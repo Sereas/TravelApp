@@ -207,11 +207,18 @@ export class ItineraryPage {
 
   /**
    * Remove a location from the current day by clicking its remove button.
+   * A stop that is part of a route asks for confirmation first.
    */
   async removeLocationFromDay(locationName: string): Promise<void> {
     await this.page
       .getByRole("button", { name: `Remove ${locationName}` })
       .click();
+    const confirm = this.page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Remove", exact: true });
+    if (await confirm.isVisible({ timeout: 1_000 }).catch(() => false)) {
+      await confirm.click();
+    }
   }
 
   // ── Plan switcher ─────────────────────────────────────────────────────────

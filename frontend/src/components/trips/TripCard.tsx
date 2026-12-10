@@ -73,7 +73,7 @@ export function TripCard({
         )}
         {onDelete && (
           <div
-            className="absolute right-2 top-2 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+            className="absolute right-2 top-2 opacity-0 transition-opacity duration-200 focus-within:opacity-100 hover-none:opacity-100 hover-hover:group-hover:opacity-100"
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -83,7 +83,7 @@ export function TripCard({
               trigger={
                 <button
                   type="button"
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-destructive text-destructive-foreground shadow-md transition-transform hover:scale-110"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-destructive text-destructive-foreground shadow-md transition-transform hover:scale-110 hover-none:bg-scrim/40 hover-none:text-scrim-foreground hover-none:shadow-none hover-none:backdrop-blur-sm"
                   aria-label={`Delete ${name}`}
                 >
                   <Trash2 size={15} />

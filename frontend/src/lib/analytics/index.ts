@@ -74,6 +74,7 @@ export interface EventMap {
   invite_signup_clicked: undefined;
   invite_login_clicked: undefined;
   shared_trip_viewed: { result: "ok" | "not_found" | "error" };
+  shared_trip_cta_clicked: undefined;
   trip_opened: {
     title_visible_ms?: number;
     places_usable_ms?: number;

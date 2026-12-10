@@ -36,4 +36,17 @@ describe("HomePage", () => {
       screen.getByRole("heading", { name: /see routes/i })
     ).toBeInTheDocument();
   });
+
+  it("describes day planning as it works today (no drag from places list)", () => {
+    render(<HomePage />);
+    expect(screen.queryByText(/drag/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/add places to each day.*backup plan/i)
+    ).toBeInTheDocument();
+  });
+
+  it("uses 'places', not 'locations', in user-facing copy", () => {
+    const { container } = render(<HomePage />);
+    expect(container.textContent).not.toMatch(/locations?/i);
+  });
 });

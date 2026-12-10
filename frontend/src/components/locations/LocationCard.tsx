@@ -36,6 +36,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
+import { SelectField } from "@/components/ui/select";
 import { PhotoUploadDialog } from "./PhotoUploadDialog";
 import { ImageLightbox } from "@/components/ui/image-lightbox";
 import { api } from "@/lib/api";
@@ -80,6 +81,18 @@ export interface LocationCardProps {
   /** Called after a successful inline save. */
   onLocationUpdated?: (updated: Location) => void;
 }
+
+// Matches the `.card-flip-inner` transform transition in globals.css.
+const FLIP_OUT_MS = 400;
+
+// Back-face Category select: "None" clears the category.
+const CARD_CATEGORY_SELECT_OPTIONS = [
+  { value: "", label: "None" },
+  ...CATEGORY_OPTIONS.map((cat) => ({ value: cat, label: cat })),
+];
+
+const CARD_SELECT_TRIGGER =
+  "h-8 rounded-md px-2 text-xs focus-visible:ring-1 focus-visible:ring-primary/30 focus-visible:ring-offset-0";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -480,6 +493,16 @@ export function LocationCard({
   const [photoDialogOpen, setPhotoDialogOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [flipped, setFlipped] = useState(false);
+  // The back face (editor, two Radix selects) mounts only while flipped:
+  // a trip renders every card, and an always-mounted back face doubled the
+  // page's DOM. It stays mounted through the 350ms flip-out
+  // (`.card-flip-inner` in globals.css), then unmounts.
+  const [backMounted, setBackMounted] = useState(false);
+  useEffect(() => {
+    if (flipped || !backMounted) return;
+    const t = setTimeout(() => setBackMounted(false), FLIP_OUT_MS);
+    return () => clearTimeout(t);
+  }, [flipped, backMounted]);
   const [noteExpanded, setNoteExpanded] = useState(false);
   const [noteClamped, setNoteClamped] = useState(false);
   const noteRef = useRef<HTMLDivElement>(null);
@@ -889,6 +912,7 @@ export function LocationCard({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    setBackMounted(true);
                     setFlipped(true);
                   }}
                   className="touch-target inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-1 text-3xs font-semibold text-primary transition-colors hover:border-primary/40 hover:bg-primary/10"
@@ -910,415 +934,411 @@ export function LocationCard({
         {/* ============================================================
             BACK FACE
             ============================================================ */}
-        <div className="card-flip-face card-flip-back flex flex-col rounded-xl bg-card">
-          {/* Back header — warm accent bar with editable name/city */}
-          <div className="flex items-center justify-between rounded-t-xl bg-primary/5 px-3.5 py-2.5">
-            <div className="min-w-0 flex-1">
-              {editState.editingField === "name" ? (
-                <InlineEditableField
-                  field="name"
-                  value={eName}
-                  label="Name"
-                  editState={editState}
-                  readOnly={readOnly}
-                  placeholder="Location name"
-                />
-              ) : !readOnly && tripId ? (
-                <button
-                  type="button"
-                  className="block w-full truncate text-left text-sm font-semibold text-foreground rounded transition-colors hover:text-primary"
-                  onClick={() => {
-                    if (!hasTextSelection())
-                      editState.startEdit("name", eName ?? "");
-                  }}
-                >
-                  {eName}
-                </button>
-              ) : (
-                <p className="truncate text-sm font-semibold text-foreground">
-                  {eName}
-                </p>
-              )}
-              {editState.editingField === "city" ? (
-                <InlineEditableField
-                  field="city"
-                  value={eCity}
-                  label="City"
-                  editState={editState}
-                  readOnly={readOnly}
-                  placeholder="City"
-                />
-              ) : eCity ? (
-                !readOnly && tripId ? (
+        {backMounted && (
+          <div className="card-flip-face card-flip-back flex flex-col rounded-xl bg-card">
+            {/* Back header — warm accent bar with editable name/city */}
+            <div className="flex items-center justify-between rounded-t-xl bg-primary/5 px-3.5 py-2.5">
+              <div className="min-w-0 flex-1">
+                {editState.editingField === "name" ? (
+                  <InlineEditableField
+                    field="name"
+                    value={eName}
+                    label="Name"
+                    editState={editState}
+                    readOnly={readOnly}
+                    placeholder="Location name"
+                  />
+                ) : !readOnly && tripId ? (
                   <button
                     type="button"
-                    className="block text-left text-xs text-muted-foreground rounded transition-colors hover:text-foreground"
+                    className="block w-full truncate text-left text-sm font-semibold text-foreground rounded transition-colors hover:text-primary"
                     onClick={() => {
                       if (!hasTextSelection())
-                        editState.startEdit("city", eCity);
+                        editState.startEdit("name", eName ?? "");
                     }}
                   >
-                    {eCity}
+                    {eName}
                   </button>
                 ) : (
-                  <p className="text-xs text-muted-foreground">{eCity}</p>
-                )
-              ) : !readOnly && tripId ? (
-                <button
-                  type="button"
-                  onClick={() => editState.startEdit("city", "")}
-                  className="text-xs italic text-muted-foreground/60 transition-colors hover:text-muted-foreground"
-                >
-                  Add city…
-                </button>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setFlipped(false);
-                editState.cancelEdit();
-              }}
-              className="touch-target ml-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              aria-label="Back to front"
-            >
-              <X size={14} />
-            </button>
-          </div>
-
-          {/* Scrollable content */}
-          <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-3.5 py-3">
-            {/* Location section */}
-            <div className="flex flex-col gap-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Location
-              </p>
-              <InlineEditableField
-                field="address"
-                value={eAddress}
-                label="Address"
-                icon={MapPin}
-                editState={editState}
-                readOnly={readOnly}
-                placeholder="Full address"
-                copyable
-              />
-              {safeGoogleLink && (
-                <div className="group/gmaps flex items-center gap-1">
-                  <a
-                    href={safeGoogleLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex w-fit items-center gap-1 rounded-md text-xs text-primary transition-colors hover:text-primary-strong"
-                  >
-                    <ExternalLink size={11} />
-                    Open in Google Maps
-                  </a>
-                  <span className="opacity-0 transition-opacity hover-none:opacity-100 group-hover/gmaps:opacity-100">
-                    <CopyButton
-                      text={safeGoogleLink}
-                      label="Google Maps link"
-                    />
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Info section */}
-            <div className="flex flex-col gap-2 border-t border-border/50 pt-4">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Info
-              </p>
-
-              {/* Working hours */}
-              {editState.editingField === "working_hours" ? (
-                <InlineEditableField
-                  field="working_hours"
-                  value={eWorkingHours}
-                  label="Hours"
-                  icon={Clock}
-                  editState={editState}
-                  readOnly={readOnly}
-                  multiline
-                  placeholder="e.g. Mon-Fri: 9am-5pm"
-                />
-              ) : eWorkingHours ? (
-                <div
-                  className={cn(
-                    "flex flex-col gap-0.5",
-                    !readOnly &&
-                      tripId &&
-                      "cursor-pointer rounded-md transition-colors hover:bg-muted/50"
-                  )}
-                  onClick={
-                    !readOnly && tripId
-                      ? () => {
-                          if (!hasTextSelection())
-                            editState.startEdit("working_hours", eWorkingHours);
-                        }
-                      : undefined
-                  }
-                  role={!readOnly && tripId ? "button" : undefined}
-                  tabIndex={!readOnly && tripId ? 0 : undefined}
-                  onKeyDown={
-                    !readOnly && tripId
-                      ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            editState.startEdit("working_hours", eWorkingHours);
-                          }
-                        }
-                      : undefined
-                  }
-                >
-                  {isDetailedHoursValue ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setHoursExpanded((prev) => !prev);
-                        }}
-                        className="flex w-fit items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-                        aria-expanded={hoursExpanded}
-                      >
-                        <Clock size={12} className="shrink-0 opacity-50" />
-                        <span className="underline decoration-dotted underline-offset-2">
-                          {hoursExpanded
-                            ? "Hide opening hours"
-                            : "View opening hours"}
-                        </span>
-                      </button>
-                      {hoursExpanded && (
-                        <div className="ml-0.5 mt-1 rounded-lg border border-border bg-card">
-                          {formatHoursLines(eWorkingHours!).map((line, i) => {
-                            const parts = line.split(/:\s*(.+)/);
-                            const dayName = parts[0];
-                            const time = parts[1] || "";
-                            const isClosed = /closed/i.test(time);
-                            return (
-                              <div
-                                key={i}
-                                className={cn(
-                                  "flex items-center justify-between px-2.5 py-1 text-xs",
-                                  i > 0 && "border-t border-border/60"
-                                )}
-                              >
-                                <span className="font-medium text-foreground">
-                                  {dayName}
-                                </span>
-                                <span
-                                  className={
-                                    isClosed
-                                      ? "text-muted-foreground/50"
-                                      : "text-muted-foreground"
-                                  }
-                                >
-                                  {time || line}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </>
+                  <p className="truncate text-sm font-semibold text-foreground">
+                    {eName}
+                  </p>
+                )}
+                {editState.editingField === "city" ? (
+                  <InlineEditableField
+                    field="city"
+                    value={eCity}
+                    label="City"
+                    editState={editState}
+                    readOnly={readOnly}
+                    placeholder="City"
+                  />
+                ) : eCity ? (
+                  !readOnly && tripId ? (
+                    <button
+                      type="button"
+                      className="block text-left text-xs text-muted-foreground rounded transition-colors hover:text-foreground"
+                      onClick={() => {
+                        if (!hasTextSelection())
+                          editState.startEdit("city", eCity);
+                      }}
+                    >
+                      {eCity}
+                    </button>
                   ) : (
-                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Clock size={12} className="shrink-0 opacity-50" />
-                      {eWorkingHours}
-                    </div>
-                  )}
-                </div>
-              ) : !readOnly && tripId ? (
-                <button
-                  type="button"
-                  onClick={() => editState.startEdit("working_hours", "")}
-                  className="flex items-center gap-1.5 text-xs italic text-muted-foreground/60 transition-colors hover:text-muted-foreground"
-                >
-                  <Clock size={12} className="shrink-0" />
-                  Add hours…
-                </button>
-              ) : null}
+                    <p className="text-xs text-muted-foreground">{eCity}</p>
+                  )
+                ) : !readOnly && tripId ? (
+                  <button
+                    type="button"
+                    onClick={() => editState.startEdit("city", "")}
+                    className="text-xs italic text-muted-foreground/60 transition-colors hover:text-muted-foreground"
+                  >
+                    Add city…
+                  </button>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFlipped(false);
+                  editState.cancelEdit();
+                }}
+                className="touch-target ml-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                aria-label="Back to front"
+              >
+                <X size={14} />
+              </button>
+            </div>
 
-              {/* Useful link */}
-              {editState.editingField === "useful_link" ? (
+            {/* Scrollable content */}
+            <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-3.5 py-3">
+              {/* Location section */}
+              <div className="flex flex-col gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Location
+                </p>
                 <InlineEditableField
-                  field="useful_link"
-                  value={eUsefulLink}
-                  label="Useful link"
-                  icon={Link2}
+                  field="address"
+                  value={eAddress}
+                  label="Address"
+                  icon={MapPin}
                   editState={editState}
                   readOnly={readOnly}
-                  placeholder="https://…"
-                  inputType="url"
+                  placeholder="Full address"
+                  copyable
                 />
-              ) : eUsefulLink ? (
-                <div
-                  className={cn(
-                    "group/field flex items-center gap-1.5",
-                    !readOnly &&
-                      tripId &&
-                      "cursor-pointer rounded-md transition-colors hover:bg-muted/50"
-                  )}
-                  onClick={
-                    !readOnly && tripId
-                      ? () => {
-                          if (!hasTextSelection())
-                            editState.startEdit("useful_link", eUsefulLink);
-                        }
-                      : undefined
-                  }
-                  role={!readOnly && tripId ? "button" : undefined}
-                  tabIndex={!readOnly && tripId ? 0 : undefined}
-                  onKeyDown={
-                    !readOnly && tripId
-                      ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            editState.startEdit("useful_link", eUsefulLink!);
-                          }
-                        }
-                      : undefined
-                  }
-                >
-                  <Link2 size={12} className="shrink-0 text-muted-foreground" />
-                  {safeUsefulLink ? (
+                {safeGoogleLink && (
+                  <div className="group/gmaps flex items-center gap-1">
                     <a
-                      href={safeUsefulLink}
+                      href={safeGoogleLink}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                      className="truncate text-xs text-primary transition-colors hover:text-primary-strong"
+                      className="inline-flex w-fit items-center gap-1 rounded-md text-xs text-primary transition-colors hover:text-primary-strong"
                     >
-                      {domainFromUrl(safeUsefulLink)}
-                      <ExternalLink size={9} className="ml-0.5 inline" />
+                      <ExternalLink size={11} />
+                      Open in Google Maps
                     </a>
-                  ) : (
-                    <span className="truncate text-xs text-muted-foreground">
-                      {eUsefulLink}
+                    <span className="opacity-0 transition-opacity hover-none:opacity-100 group-hover/gmaps:opacity-100">
+                      <CopyButton
+                        text={safeGoogleLink}
+                        label="Google Maps link"
+                      />
                     </span>
-                  )}
-                  {!readOnly && tripId && (
-                    <Pencil
-                      size={10}
-                      className="ml-auto shrink-0 opacity-0 transition-opacity group-hover/field:opacity-50"
-                    />
-                  )}
-                </div>
-              ) : !readOnly && tripId ? (
-                <button
-                  type="button"
-                  onClick={() => editState.startEdit("useful_link", "")}
-                  className="flex items-center gap-1.5 text-xs italic text-muted-foreground/60 transition-colors hover:text-muted-foreground"
-                >
-                  <Link2 size={12} className="shrink-0" />
-                  Add useful link…
-                </button>
-              ) : null}
+                  </div>
+                )}
+              </div>
 
-              {/* Category & booking — labeled selects */}
-              {!readOnly && tripId ? (
-                <div className="mt-1 grid grid-cols-2 gap-2">
-                  <div className="flex flex-col gap-1">
-                    <label
-                      htmlFor={`cat-select-${id}`}
-                      className="text-xs font-medium text-muted-foreground"
-                    >
-                      Category
-                    </label>
-                    <select
-                      id={`cat-select-${id}`}
-                      value={eCategory ?? ""}
-                      onChange={(e) => {
-                        void editState.saveSelect(
-                          "category",
-                          e.target.value || null
-                        );
-                      }}
-                      className="rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground outline-none transition-colors focus:ring-1 focus:ring-primary/30"
-                    >
-                      <option value="">None</option>
-                      {CATEGORY_OPTIONS.map((cat: string) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
+              {/* Info section */}
+              <div className="flex flex-col gap-2 border-t border-border/50 pt-4">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Info
+                </p>
+
+                {/* Working hours */}
+                {editState.editingField === "working_hours" ? (
+                  <InlineEditableField
+                    field="working_hours"
+                    value={eWorkingHours}
+                    label="Hours"
+                    icon={Clock}
+                    editState={editState}
+                    readOnly={readOnly}
+                    multiline
+                    placeholder="e.g. Mon-Fri: 9am-5pm"
+                  />
+                ) : eWorkingHours ? (
+                  <div
+                    className={cn(
+                      "flex flex-col gap-0.5",
+                      !readOnly &&
+                        tripId &&
+                        "cursor-pointer rounded-md transition-colors hover:bg-muted/50"
+                    )}
+                    onClick={
+                      !readOnly && tripId
+                        ? () => {
+                            if (!hasTextSelection())
+                              editState.startEdit(
+                                "working_hours",
+                                eWorkingHours
+                              );
+                          }
+                        : undefined
+                    }
+                    role={!readOnly && tripId ? "button" : undefined}
+                    tabIndex={!readOnly && tripId ? 0 : undefined}
+                    onKeyDown={
+                      !readOnly && tripId
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              editState.startEdit(
+                                "working_hours",
+                                eWorkingHours
+                              );
+                            }
+                          }
+                        : undefined
+                    }
+                  >
+                    {isDetailedHoursValue ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setHoursExpanded((prev) => !prev);
+                          }}
+                          className="flex w-fit items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                          aria-expanded={hoursExpanded}
+                        >
+                          <Clock size={12} className="shrink-0 opacity-50" />
+                          <span className="underline decoration-dotted underline-offset-2">
+                            {hoursExpanded
+                              ? "Hide opening hours"
+                              : "View opening hours"}
+                          </span>
+                        </button>
+                        {hoursExpanded && (
+                          <div className="ml-0.5 mt-1 rounded-lg border border-border bg-card">
+                            {formatHoursLines(eWorkingHours!).map((line, i) => {
+                              const parts = line.split(/:\s*(.+)/);
+                              const dayName = parts[0];
+                              const time = parts[1] || "";
+                              const isClosed = /closed/i.test(time);
+                              return (
+                                <div
+                                  key={i}
+                                  className={cn(
+                                    "flex items-center justify-between px-2.5 py-1 text-xs",
+                                    i > 0 && "border-t border-border/60"
+                                  )}
+                                >
+                                  <span className="font-medium text-foreground">
+                                    {dayName}
+                                  </span>
+                                  <span
+                                    className={
+                                      isClosed
+                                        ? "text-muted-foreground/50"
+                                        : "text-muted-foreground"
+                                    }
+                                  >
+                                    {time || line}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <Clock size={12} className="shrink-0 opacity-50" />
+                        {eWorkingHours}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex flex-col gap-1">
-                    <label
-                      htmlFor={`booking-select-${id}`}
-                      className="text-xs font-medium text-muted-foreground"
-                    >
-                      Booking
-                    </label>
-                    <select
-                      id={`booking-select-${id}`}
-                      value={eBooking ?? "no"}
-                      onChange={(e) => {
-                        void editState.saveSelect(
-                          "requires_booking",
-                          e.target.value
-                        );
-                      }}
-                      className="rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground outline-none transition-colors focus:ring-1 focus:ring-primary/30"
-                    >
-                      {REQUIRES_BOOKING_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                ) : !readOnly && tripId ? (
+                  <button
+                    type="button"
+                    onClick={() => editState.startEdit("working_hours", "")}
+                    className="flex items-center gap-1.5 text-xs italic text-muted-foreground/60 transition-colors hover:text-muted-foreground"
+                  >
+                    <Clock size={12} className="shrink-0" />
+                    Add hours…
+                  </button>
+                ) : null}
+
+                {/* Useful link */}
+                {editState.editingField === "useful_link" ? (
+                  <InlineEditableField
+                    field="useful_link"
+                    value={eUsefulLink}
+                    label="Useful link"
+                    icon={Link2}
+                    editState={editState}
+                    readOnly={readOnly}
+                    placeholder="https://…"
+                    inputType="url"
+                  />
+                ) : eUsefulLink ? (
+                  <div
+                    className={cn(
+                      "group/field flex items-center gap-1.5",
+                      !readOnly &&
+                        tripId &&
+                        "cursor-pointer rounded-md transition-colors hover:bg-muted/50"
+                    )}
+                    onClick={
+                      !readOnly && tripId
+                        ? () => {
+                            if (!hasTextSelection())
+                              editState.startEdit("useful_link", eUsefulLink);
+                          }
+                        : undefined
+                    }
+                    role={!readOnly && tripId ? "button" : undefined}
+                    tabIndex={!readOnly && tripId ? 0 : undefined}
+                    onKeyDown={
+                      !readOnly && tripId
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              editState.startEdit("useful_link", eUsefulLink!);
+                            }
+                          }
+                        : undefined
+                    }
+                  >
+                    <Link2
+                      size={12}
+                      className="shrink-0 text-muted-foreground"
+                    />
+                    {safeUsefulLink ? (
+                      <a
+                        href={safeUsefulLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="truncate text-xs text-primary transition-colors hover:text-primary-strong"
+                      >
+                        {domainFromUrl(safeUsefulLink)}
+                        <ExternalLink size={9} className="ml-0.5 inline" />
+                      </a>
+                    ) : (
+                      <span className="truncate text-xs text-muted-foreground">
+                        {eUsefulLink}
+                      </span>
+                    )}
+                    {!readOnly && tripId && (
+                      <Pencil
+                        size={10}
+                        className="ml-auto shrink-0 opacity-0 transition-opacity hover-none:opacity-50 hover-hover:group-hover/field:opacity-50"
+                      />
+                    )}
                   </div>
-                  {editState.error && (
-                    <p
-                      role="alert"
-                      className="col-span-2 text-3xs font-medium text-destructive"
-                    >
-                      {editState.error}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  {eCategory && (
-                    <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                      {eCategory}
+                ) : !readOnly && tripId ? (
+                  <button
+                    type="button"
+                    onClick={() => editState.startEdit("useful_link", "")}
+                    className="flex items-center gap-1.5 text-xs italic text-muted-foreground/60 transition-colors hover:text-muted-foreground"
+                  >
+                    <Link2 size={12} className="shrink-0" />
+                    Add useful link…
+                  </button>
+                ) : null}
+
+                {/* Category & booking — labeled selects */}
+                {!readOnly && tripId ? (
+                  // Two columns when each select fits its longest label
+                  // ("Accommodation", "Yes (booked)"); one column otherwise.
+                  <div className="mt-1 grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-2">
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor={`cat-select-${id}`}
+                        className="text-xs font-medium text-muted-foreground"
+                      >
+                        Category
+                      </label>
+                      <SelectField
+                        id={`cat-select-${id}`}
+                        value={eCategory ?? ""}
+                        options={CARD_CATEGORY_SELECT_OPTIONS}
+                        onValueChange={(value) => {
+                          void editState.saveSelect("category", value || null);
+                        }}
+                        className={CARD_SELECT_TRIGGER}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor={`booking-select-${id}`}
+                        className="text-xs font-medium text-muted-foreground"
+                      >
+                        Booking
+                      </label>
+                      <SelectField
+                        id={`booking-select-${id}`}
+                        value={eBooking ?? "no"}
+                        options={REQUIRES_BOOKING_OPTIONS}
+                        onValueChange={(value) => {
+                          void editState.saveSelect("requires_booking", value);
+                        }}
+                        className={CARD_SELECT_TRIGGER}
+                      />
+                    </div>
+                    {editState.error && (
+                      <p
+                        role="alert"
+                        className="col-span-full text-3xs font-medium text-destructive"
+                      >
+                        {editState.error}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {eCategory && (
+                      <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                        {eCategory}
+                      </span>
+                    )}
+                    {eBooking && eBooking !== "no" && (
+                      <span
+                        className={cn(
+                          "rounded-full px-2 py-0.5 text-xs font-medium",
+                          eBooking === "yes_done"
+                            ? "bg-booking-done-bg text-booking-done-text"
+                            : "bg-booking-pending-bg text-booking-pending-text"
+                        )}
+                      >
+                        {eBooking === "yes_done" ? "Booked" : "Booking needed"}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Schedule section */}
+              {inItinerary && itineraryDayLabel && (
+                <div className="flex flex-col gap-1.5 border-t border-border/50 pt-4">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Schedule
+                  </p>
+                  <div className="flex items-start gap-1.5 text-xs text-brand">
+                    <CalendarCheck size={12} className="mt-[1px] shrink-0" />
+                    <span className="font-medium leading-relaxed">
+                      {itineraryDayLabel}
                     </span>
-                  )}
-                  {eBooking && eBooking !== "no" && (
-                    <span
-                      className={cn(
-                        "rounded-full px-2 py-0.5 text-xs font-medium",
-                        eBooking === "yes_done"
-                          ? "bg-booking-done-bg text-booking-done-text"
-                          : "bg-booking-pending-bg text-booking-pending-text"
-                      )}
-                    >
-                      {eBooking === "yes_done" ? "Booked" : "Booking needed"}
-                    </span>
-                  )}
+                  </div>
                 </div>
               )}
             </div>
-
-            {/* Schedule section */}
-            {inItinerary && itineraryDayLabel && (
-              <div className="flex flex-col gap-1.5 border-t border-border/50 pt-4">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Schedule
-                </p>
-                <div className="flex items-start gap-1.5 text-xs text-brand">
-                  <CalendarCheck size={12} className="mt-[1px] shrink-0" />
-                  <span className="font-medium leading-relaxed">
-                    {itineraryDayLabel}
-                  </span>
-                </div>
-              </div>
-            )}
           </div>
-        </div>
+        )}
       </div>
 
       {/* Photo upload dialog */}

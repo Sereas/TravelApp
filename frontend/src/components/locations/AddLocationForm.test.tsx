@@ -1,6 +1,7 @@
 /// <reference types="vitest/globals" />
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { chooseOption } from "@/test/select";
 import { AddLocationForm } from "./AddLocationForm";
 
 const mockAdd = vi.fn();
@@ -89,8 +90,14 @@ describe("AddLocationForm", () => {
     );
     await userEvent.type(screen.getByLabelText(/city/i), "Paris");
     await userEvent.type(screen.getByLabelText(/opening hours/i), "9-18");
-    await userEvent.selectOptions(screen.getByLabelText(/booking/i), "yes");
-    await userEvent.selectOptions(screen.getByLabelText(/category/i), "Museum");
+    await chooseOption(
+      screen.getByRole("combobox", { name: /booking/i }),
+      "Yes"
+    );
+    await chooseOption(
+      screen.getByRole("combobox", { name: /category/i }),
+      "Museum"
+    );
     await userEvent.type(
       screen.getByLabelText(/personal notes/i),
       "Book ahead"

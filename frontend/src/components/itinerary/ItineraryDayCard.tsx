@@ -528,6 +528,7 @@ export function ItineraryDayCard({
 
               <ItineraryDayTimeline
                 sorted={sorted}
+                canAddLocations={!readOnly && !!onAddLocations}
                 locRouteMap={locRouteMap}
                 expandedId={expandedId}
                 dragId={dragId}

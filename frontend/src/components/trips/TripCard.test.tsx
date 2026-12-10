@@ -88,4 +88,14 @@ describe("TripCard", () => {
     fireEvent.click(screen.getByRole("link"), init);
     expect(prefetchTrip).not.toHaveBeenCalled();
   });
+
+  it("shows the delete control on touch devices and to keyboard focus, not only on hover", () => {
+    render(<TripCard id="1" name="Paris Trip" onDelete={vi.fn()} />);
+    const wrapper = screen.getByRole("button", {
+      name: /delete paris trip/i,
+    }).parentElement!;
+    expect(wrapper.className).toContain("hover-none:opacity-100");
+    expect(wrapper.className).toContain("hover-hover:group-hover:opacity-100");
+    expect(wrapper.className).toContain("focus-within:opacity-100");
+  });
 });

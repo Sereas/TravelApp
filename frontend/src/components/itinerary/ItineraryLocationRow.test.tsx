@@ -92,6 +92,98 @@ describe("ItineraryLocationRow", () => {
     );
   });
 
+  it("removes a stop that is in no route with one click (no confirmation)", async () => {
+    const { props } = renderRow({ routeInfos: [] });
+    await userEvent.click(
+      screen.getByRole("button", { name: /remove eiffel tower/i })
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(props.onRemoveLocation).toHaveBeenCalledTimes(1);
+  });
+
+  describe("touch devices (no hover)", () => {
+    it("remove control is visible without hover", () => {
+      renderRow();
+      const btn = screen.getByRole("button", { name: /remove eiffel tower/i });
+      expect(btn.className).toContain("hover-none:opacity-100");
+      expect(btn.className).toContain("hover-hover:group-hover:opacity-100");
+    });
+
+    it("'add booking' affordance is visible without hover", () => {
+      renderRow({
+        optionLocation: {
+          ...optionLocation,
+          location: { ...optionLocation.location, requires_booking: "no" },
+        },
+        onToggleBooking: vi.fn(),
+      });
+      const btn = screen.getByRole("button", {
+        name: /mark as needs booking/i,
+      });
+      expect(btn.className).toContain("hover-none:opacity-100");
+      expect(btn.className).toContain("hover-hover:group-hover:opacity-100");
+    });
+  });
+
+  describe("removing a stop that is part of a route", () => {
+    function routeInfo(mode: string, olIds: string[], idx = 0) {
+      return {
+        route: {
+          route_id: `r-${mode}`,
+          transport_mode: mode,
+          option_location_ids: olIds,
+        },
+        idx,
+        color: { token: "route-1" },
+      };
+    }
+
+    it("asks first and names the route that will be deleted", async () => {
+      const { props } = renderRow({
+        routeInfos: [routeInfo("walk", ["ol-1", "ol-2"])],
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: /remove eiffel tower/i })
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent(/remove eiffel tower from this day/i);
+      expect(dialog).toHaveTextContent(/also deletes the walking route/i);
+      expect(props.onRemoveLocation).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByRole("button", { name: /^remove$/i }));
+      expect(props.onRemoveLocation).toHaveBeenCalledWith(
+        "day-1",
+        "opt-1",
+        "ol-1"
+      );
+    });
+
+    it("says the stop leaves a longer route, which is recalculated", async () => {
+      renderRow({
+        routeInfos: [routeInfo("drive", ["ol-0", "ol-1", "ol-2"], 1)],
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: /remove eiffel tower/i })
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent(/out of the driving route/i);
+      expect(dialog).toHaveTextContent(/recalculated/i);
+      expect(dialog).not.toHaveTextContent(/deletes/i);
+    });
+
+    it("cancel keeps the stop", async () => {
+      const { props } = renderRow({
+        routeInfos: [routeInfo("transit", ["ol-1", "ol-2"])],
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: /remove eiffel tower/i })
+      );
+      await screen.findByRole("dialog");
+      await userEvent.click(screen.getByRole("button", { name: /cancel/i }));
+      expect(props.onRemoveLocation).not.toHaveBeenCalled();
+    });
+  });
+
   it("shows extra details when expanded", () => {
     renderRow({ expanded: true });
 

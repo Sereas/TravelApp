@@ -37,7 +37,8 @@ export default function HomePage() {
               Save places
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Bookmark spots from Google Maps or add your own hidden gems
+              Search Google Maps, paste a link, import a saved list, or add your
+              own hidden gems
             </p>
           </div>
 
@@ -52,7 +53,8 @@ export default function HomePage() {
               Plan your days
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Drag locations into a day-by-day itinerary with time slots
+              Add places to each day, sort them by time of day, and keep a
+              backup plan for any day
             </p>
           </div>
 
@@ -67,7 +69,8 @@ export default function HomePage() {
               See routes
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Walking, driving & transit routes between your stops
+              Walking, driving & transit routes between your stops, with travel
+              times
             </p>
           </div>
         </div>

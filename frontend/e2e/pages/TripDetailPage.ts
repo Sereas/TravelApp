@@ -75,13 +75,12 @@ export class TripDetailPage {
   /**
    * Opens the inline AddLocationForm.
    *
-   * Empty trip: EmptyLocationsCTA shows "Paste Link" / "Add Manually" buttons.
+   * Empty trip: EmptyLocationsCTA (under the search bar) shows "Add manually".
    * Non-empty trip: SmartLocationInput is always visible — focus the input.
    */
   async clickAddLocation(): Promise<void> {
-    // Empty state: EmptyLocationsCTA shows "Add Manually" / "Paste Link" buttons.
-    // "Add Manually" opens AddLocationForm in form phase (name input visible).
-    // "Paste Link" opens link phase (only link input visible — wrong for manual add).
+    // Empty state: EmptyLocationsCTA shows an "Add manually" button, which
+    // opens AddLocationForm in form phase (name input visible).
     const addManually = this.page.getByRole("button", {
       name: "Add Manually",
     });
@@ -107,20 +106,11 @@ export class TripDetailPage {
    * Opens the Import Google Maps List dialog.
    */
   async clickImportGoogleList(): Promise<void> {
-    // Empty state: "Import List" button in EmptyLocationsCTA
-    const emptyImport = this.page.getByRole("button", {
-      name: "Import List",
-    });
-    // Non-empty: SmartLocationInput "Import Google List" button (aria-label)
-    const smartImport = this.page.getByRole("button", {
-      name: /Import Google List/i,
-    });
-
-    if (await emptyImport.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      await emptyImport.click();
-    } else {
-      await smartImport.click();
-    }
+    // The search bar (SmartLocationInput) hosts import on empty and
+    // non-empty trips alike.
+    await this.page
+      .getByRole("button", { name: /Import Google List/i })
+      .click();
     await this.page
       .getByText("Import from Google Maps List")
       .waitFor({ state: "visible", timeout: 10_000 });

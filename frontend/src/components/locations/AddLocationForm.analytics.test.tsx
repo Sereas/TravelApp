@@ -1,6 +1,7 @@
 /// <reference types="vitest/globals" />
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { chooseOption } from "@/test/select";
 import { AddLocationForm } from "./AddLocationForm";
 
 const mockAdd = vi.fn();
@@ -35,7 +36,10 @@ describe("AddLocationForm analytics", () => {
       screen.getByLabelText(/location name/i),
       "Secret Cafe"
     );
-    await userEvent.selectOptions(screen.getByLabelText(/category/i), "Museum");
+    await chooseOption(
+      screen.getByRole("combobox", { name: /category/i }),
+      "Museum"
+    );
     await save();
     await waitFor(() =>
       expect(track).toHaveBeenCalledWith("location_added", {

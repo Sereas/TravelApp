@@ -222,11 +222,17 @@ describe("TripDetailPage", () => {
     render(<TripDetailPage />);
 
     // Wait for the location name heading on the front face of the card.
-    await screen.findByRole("heading", { name: "Eiffel Tower" });
+    const heading = await screen.findByRole("heading", {
+      name: "Eiffel Tower",
+    });
     // "Viewpoint" appears both as badge on card and in filter toolbar
     expect(screen.getAllByText("Viewpoint").length).toBeGreaterThanOrEqual(1);
-    // Address and hours are on the back face (always in DOM, just not visually
-    // shown until the card is flipped). getByText works for single occurrences.
+    // Address and hours are on the back face, which mounts only once the
+    // card is flipped ("More info").
+    const card = heading.closest<HTMLElement>("[data-location-id]")!;
+    await userEvent.click(
+      within(card).getByRole("button", { name: /show location details/i })
+    );
     expect(screen.getByText("Champ de Mars, Paris")).toBeInTheDocument();
     expect(screen.getByText("9:00-23:00")).toBeInTheDocument();
     expect(screen.getByText("Booking needed")).toBeInTheDocument();
@@ -235,7 +241,13 @@ describe("TripDetailPage", () => {
       screen.getAllByText(/alice@example\.com/).length
     ).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("Museum").length).toBeGreaterThanOrEqual(1);
-    // Google Maps link is on the back face.
+    // Google Maps link is on the Louvre card's back face.
+    const louvre = screen
+      .getByRole("heading", { name: "Louvre Museum" })
+      .closest<HTMLElement>("[data-location-id]")!;
+    await userEvent.click(
+      within(louvre).getByRole("button", { name: /show location details/i })
+    );
     expect(
       screen.getByRole("link", { name: /open in google maps/i })
     ).toBeInTheDocument();
@@ -329,15 +341,15 @@ describe("TripDetailPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("hides SmartLocationInput when there are no locations", async () => {
+  it("shows SmartLocationInput (search + import) when there are no locations", async () => {
     mockGetTrip.mockResolvedValue(sampleTrip);
     mockListLocations.mockResolvedValue([]);
     render(<TripDetailPage />);
 
     await screen.findByText(/ready to build your/i);
     expect(
-      screen.queryByPlaceholderText(/search a place.*paste a google maps link/i)
-    ).not.toBeInTheDocument();
+      screen.getByPlaceholderText(/search a place.*paste a google maps link/i)
+    ).toBeInTheDocument();
   });
 
   it("does NOT render the old 'Add Location' dropdown button", async () => {
@@ -448,20 +460,20 @@ describe("TripDetailPage", () => {
     );
   });
 
-  it("shows action cards in empty state", async () => {
+  it("shows one import entry point and manual entry in the empty state", async () => {
     mockGetTrip.mockResolvedValue(sampleTrip);
     mockListLocations.mockResolvedValue([]);
     render(<TripDetailPage />);
 
     await screen.findByText(/ready to build your/i);
     expect(
-      screen.getByRole("button", { name: "Paste Link" })
+      screen.getByRole("button", { name: /import google list/i })
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Import List" })
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "Paste Link" })
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Add Manually" })
+      screen.getByRole("button", { name: /add manually/i })
     ).toBeInTheDocument();
   });
 

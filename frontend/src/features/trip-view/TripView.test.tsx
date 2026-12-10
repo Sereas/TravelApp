@@ -162,26 +162,29 @@ describe("TripView — edit mode", () => {
     ).toBeInTheDocument();
   });
 
-  it("does NOT render SmartLocationInput when locations is empty", () => {
+  it("renders SmartLocationInput (search + import) when locations is empty", () => {
     renderTripView({ locations: emptyLocations });
     expect(
-      screen.queryByPlaceholderText(/search a place.*paste a google maps link/i)
-    ).not.toBeInTheDocument();
+      screen.getByPlaceholderText(/search a place.*paste a google maps link/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /import google list/i })
+    ).toBeInTheDocument();
   });
 
-  it("renders the three-card empty state when locations is empty", () => {
+  it("empty state does not duplicate the search bar's entry points", () => {
     renderTripView({ locations: emptyLocations });
-    // The three entry-point cards that are shown when a trip has no locations.
-    // Each card has both a heading and a button with the same/similar text, so
-    // query by heading role to disambiguate.
     expect(
-      screen.getByRole("heading", { name: /paste a link/i })
+      screen.getByRole("heading", { name: /ready to build your pool/i })
     ).toBeInTheDocument();
+    // One import entry point (in the search bar), no second "Paste link" CTA.
+    expect(screen.getAllByRole("button", { name: /import/i })).toHaveLength(1);
     expect(
-      screen.getByRole("heading", { name: /import a list/i })
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: /paste link/i })
+    ).not.toBeInTheDocument();
+    // Manual entry stays reachable for places that are not on Google Maps.
     expect(
-      screen.getByRole("heading", { name: /add manually/i })
+      screen.getByRole("button", { name: /add manually/i })
     ).toBeInTheDocument();
   });
 
@@ -308,15 +311,19 @@ describe("TripView — read-only mode (shared view)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("does NOT render the three-card empty state when locations is empty — shows fallback text instead", () => {
+  it("does NOT render the empty-state CTA or search when locations is empty — shows fallback text instead", () => {
     renderReadOnly({ locations: emptyLocations });
-    // Three-card CTA is owner-only.
-    expect(screen.queryByText(/paste a link/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/import a list/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/add manually/i)).not.toBeInTheDocument();
-    // Instead, a simple "no locations" message is shown.
+    // Search, import and manual entry are owner-only.
     expect(
-      screen.getByText(/no locations added to this trip yet/i)
+      screen.queryByPlaceholderText(/search a place.*paste a google maps link/i)
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /import/i })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/add manually/i)).not.toBeInTheDocument();
+    // Instead, a simple "no places" message is shown.
+    expect(
+      screen.getByText(/no places added to this trip yet/i)
     ).toBeInTheDocument();
   });
 

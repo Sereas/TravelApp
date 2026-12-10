@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Label } from "@/components/ui/label";
+import { SelectField } from "@/components/ui/select";
 import { ErrorBanner } from "@/components/feedback/ErrorBanner";
 import {
   Dialog,
@@ -17,7 +18,6 @@ import {
 } from "@/lib/location-constants";
 import {
   Building2,
-  ChevronDown,
   Clock,
   Link2,
   MapPin,
@@ -35,7 +35,12 @@ const fieldInput =
   "h-10 w-full rounded-full bg-secondary/80 px-3.5 text-sm text-foreground placeholder:text-muted-foreground/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 border border-transparent focus-visible:border-primary/20";
 
 const fieldSelect =
-  "h-10 w-full appearance-none rounded-full bg-secondary/80 pl-9 pr-8 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 border border-transparent focus-visible:border-primary/20";
+  "h-10 rounded-full border-transparent bg-secondary/80 px-3.5 text-sm focus-visible:border-primary/20 focus-visible:ring-primary/30 focus-visible:ring-offset-0";
+
+const CATEGORY_SELECT_OPTIONS = CATEGORY_OPTIONS.map((cat) => ({
+  value: cat,
+  label: cat,
+}));
 
 const iconClass = "shrink-0 text-primary/50";
 
@@ -189,28 +194,14 @@ export function EditLocationRow({
                 <Label htmlFor="edit-location-category" className={fieldLabel}>
                   Category
                 </Label>
-                <div className="relative">
-                  <Tag
-                    size={14}
-                    className={`absolute left-3 top-1/2 -translate-y-1/2 ${iconClass}`}
-                  />
-                  <select
-                    id="edit-location-category"
-                    className={fieldSelect}
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                  >
-                    {CATEGORY_OPTIONS.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    size={14}
-                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground/50"
-                  />
-                </div>
+                <SelectField
+                  id="edit-location-category"
+                  value={category}
+                  options={CATEGORY_SELECT_OPTIONS}
+                  onValueChange={setCategory}
+                  className={fieldSelect}
+                  icon={<Tag size={14} className={iconClass} />}
+                />
               </div>
               <div className="min-w-0 space-y-1">
                 <Label
@@ -219,28 +210,14 @@ export function EditLocationRow({
                 >
                   Booking
                 </Label>
-                <div className="relative">
-                  <Ticket
-                    size={14}
-                    className={`absolute left-3 top-1/2 -translate-y-1/2 ${iconClass}`}
-                  />
-                  <select
-                    id="edit-location-requires-booking"
-                    className={fieldSelect}
-                    value={requiresBooking}
-                    onChange={(e) => setRequiresBooking(e.target.value)}
-                  >
-                    {REQUIRES_BOOKING_OPTIONS.map((opt) => (
-                      <option key={opt.value || "_"} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    size={14}
-                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground/50"
-                  />
-                </div>
+                <SelectField
+                  id="edit-location-requires-booking"
+                  value={requiresBooking}
+                  options={REQUIRES_BOOKING_OPTIONS}
+                  onValueChange={setRequiresBooking}
+                  className={fieldSelect}
+                  icon={<Ticket size={14} className={iconClass} />}
+                />
               </div>
             </div>
 

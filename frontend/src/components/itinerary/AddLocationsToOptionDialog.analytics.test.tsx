@@ -1,6 +1,7 @@
 /// <reference types="vitest/globals" />
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { chooseOption } from "@/test/select";
 import { AddLocationsToOptionDialog } from "./AddLocationsToOptionDialog";
 
 const mockAdd = vi.fn();
@@ -108,6 +109,27 @@ describe("AddLocationsToOptionDialog analytics", () => {
         category: "Museum",
         has_place_id: true,
       })
+    );
+  });
+
+  it("uses the category picked in the styled select", async () => {
+    const input = await openDialog();
+    await userEvent.type(input, "Lou");
+    await userEvent.click(
+      await screen.findByRole("option", { name: /louvre/i })
+    );
+    await chooseOption(
+      await screen.findByRole("combobox", { name: /category/i }),
+      "Restaurant"
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: /add to plan/i })
+    );
+    await waitFor(() =>
+      expect(mockAdd).toHaveBeenCalledWith(
+        "trip-1",
+        expect.objectContaining({ category: "Restaurant" })
+      )
     );
   });
 

@@ -70,6 +70,11 @@ interface ItineraryDayTimelineProps {
   ) => Promise<void>;
   tripMembers?: import("@/lib/api/types").TripMember[];
   tripId?: string;
+  /**
+   * The day card shows an "Add locations" button above the timeline. When
+   * true, the empty state points at it; read-only views get no hint.
+   */
+  canAddLocations?: boolean;
 }
 
 const TIME_SECTIONS = [
@@ -134,14 +139,19 @@ export function ItineraryDayTimeline({
   onSaveBookingDetails,
   tripMembers,
   tripId,
+  canAddLocations = false,
 }: ItineraryDayTimelineProps) {
   if (sorted.length === 0) {
     return (
       <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
         <p className="text-sm text-muted-foreground">No stops planned yet</p>
-        <p className="text-xs text-muted-foreground">
-          Add places from the unscheduled panel
-        </p>
+        {canAddLocations && (
+          <p className="text-xs text-muted-foreground">
+            Use{" "}
+            <span className="font-medium text-foreground">Add locations</span>{" "}
+            above to put places on this day
+          </p>
+        )}
       </div>
     );
   }

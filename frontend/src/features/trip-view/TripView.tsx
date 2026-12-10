@@ -475,7 +475,7 @@ export function TripView({
               {/* Left column */}
               <div>
                 {/* Smart location input — edit only */}
-                {!isReadOnly && !addingLocation && locations.length > 0 && (
+                {!isReadOnly && !addingLocation && (
                   <SmartLocationInput
                     tripId={tripId}
                     onSubmit={onSmartInputSubmit ?? (() => {})}
@@ -549,13 +549,11 @@ export function TripView({
                 {locations.length === 0 && !addingLocation ? (
                   isReadOnly ? (
                     <p className="py-4 text-sm text-muted-foreground">
-                      No locations added to this trip yet.
+                      No places added to this trip yet.
                     </p>
                   ) : (
                     <EmptyLocationsCTA
-                      tripId={tripId}
                       onStartAddingLocation={onStartAddingLocation}
-                      onRefreshData={onRefreshData}
                     />
                   )
                 ) : (

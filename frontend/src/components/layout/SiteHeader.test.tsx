@@ -56,6 +56,11 @@ vi.mock("next/image", () => ({
   ),
 }));
 
+// SharedTripCta reads the pathname — stub it out.
+vi.mock("@/components/layout/SharedTripCta", () => ({
+  SharedTripCta: () => null,
+}));
+
 // UserNav is a client component with Supabase auth — stub it out.
 vi.mock("@/components/layout/UserNav", () => ({
   UserNav: () => <div data-testid="user-nav-mock">UserNav</div>,

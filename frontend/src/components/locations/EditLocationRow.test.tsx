@@ -1,6 +1,7 @@
 /// <reference types="vitest/globals" />
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { chooseOption } from "@/test/select";
 import { EditLocationRow } from "./EditLocationRow";
 
 const mockUpdate = vi.fn();
@@ -104,6 +105,41 @@ describe("EditLocationRow", () => {
       );
     });
     expect(onUpdated).toHaveBeenCalledWith(updatedLocation);
+  });
+
+  it("saves category and booking picked from the styled selects", async () => {
+    mockUpdate.mockResolvedValue(sampleLocation);
+    render(
+      <EditLocationRow
+        tripId={tripId}
+        location={sampleLocation}
+        onUpdated={onUpdated}
+        onCancel={onCancel}
+      />
+    );
+
+    const category = screen.getByRole("combobox", { name: /category/i });
+    expect(category).toHaveTextContent("Museum");
+    await chooseOption(category, "Accommodation");
+    expect(category).toHaveAttribute("title", "Accommodation");
+    await chooseOption(
+      screen.getByRole("combobox", { name: /booking/i }),
+      "Yes (booked)"
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /^save changes$/i })
+    );
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith(
+        "trip-1",
+        "loc-1",
+        expect.objectContaining({
+          category: "Accommodation",
+          requires_booking: "yes_done",
+        })
+      )
+    );
   });
 
   it("shows error banner on API failure", async () => {
