@@ -202,7 +202,7 @@ export function LoginForm() {
                   onChange={(e) => setEmail(e.target.value)}
                   required
                   autoComplete="email"
-                  className="rounded-lg border-border bg-card focus-visible:ring-brand"
+                  className="rounded-lg bg-card focus-visible:ring-brand"
                 />
               </div>
 
@@ -219,7 +219,7 @@ export function LoginForm() {
                   required
                   minLength={6}
                   autoComplete={isLogin ? "current-password" : "new-password"}
-                  className="rounded-lg border-border bg-card focus-visible:ring-brand"
+                  className="rounded-lg bg-card focus-visible:ring-brand"
                 />
               </div>
 
@@ -237,7 +237,7 @@ export function LoginForm() {
                     required
                     minLength={6}
                     autoComplete="new-password"
-                    className="rounded-lg border-border bg-card focus-visible:ring-brand"
+                    className="rounded-lg bg-card focus-visible:ring-brand"
                   />
                 </div>
               )}

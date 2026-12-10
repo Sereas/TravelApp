@@ -1,5 +1,7 @@
 import type { Config } from "tailwindcss";
 import plugin from "tailwindcss/plugin";
+import defaultTheme from "tailwindcss/defaultTheme";
+import tailwindcssAnimate from "tailwindcss-animate";
 
 const config: Config = {
   darkMode: ["class"],
@@ -17,6 +19,16 @@ const config: Config = {
       // sidebar flips from bottom-sheet (mobile) to sticky column (desktop).
       screens: {
         sidebar: "1024px",
+      },
+      // Inter comes from next/font (layout.tsx sets `--font-sans` on <body>).
+      // The fallback lives inside var() so a page without that variable
+      // (global-error.tsx renders its own <body>) still gets a sans stack
+      // instead of an invalid declaration that falls back to Times.
+      fontFamily: {
+        sans: [
+          "var(--font-sans, ui-sans-serif)",
+          ...defaultTheme.fontFamily.sans,
+        ],
       },
       spacing: {
         // Safe-area inset tokens. Compose with Tailwind utilities:
@@ -139,6 +151,10 @@ const config: Config = {
     },
   },
   plugins: [
+    // Enter/exit animations for Radix overlays: the `animate-in`,
+    // `fade-in-0`, `zoom-in-95`, `slide-in-from-*` classes in
+    // components/ui/{dialog,sheet,popover,dropdown-menu}.tsx come from here.
+    tailwindcssAnimate,
     // Hover-capability variants.
     //
     // `hover-none:`  → `@media (hover: none)`   (touch devices: phones, tablets)

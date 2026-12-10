@@ -94,7 +94,7 @@ export function EditTripForm({
   }
 
   const inputClass =
-    "h-8 w-full rounded-lg border border-border bg-card px-2.5 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand";
+    "h-8 w-full rounded-lg border border-input bg-card px-2.5 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand";
   const labelClass = "text-xs font-medium text-muted-foreground";
 
   return (

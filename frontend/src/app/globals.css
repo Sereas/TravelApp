@@ -37,11 +37,11 @@
     --accent: 24 42% 72%;
     --accent-foreground: 20 18% 22%;
 
-    --destructive: 6 72% 56%;
+    --destructive: 6 72% 48%; /* 4.9:1 with white; was 56% (3.95:1) */
     --destructive-foreground: 0 0% 100%;
 
     --border: 24 14% 89%;
-    --input: 24 12% 87%;
+    --input: 24 12% 56%; /* control boundary 3.1:1 on background (WCAG 1.4.11); was 87% (1.28:1) */
     --ring: 124 17% 37%;
 
     /* Forest brand — secondary green (#4F6F52) */
@@ -63,7 +63,7 @@
     --time-evening-text: 280 50% 30%;
     --time-evening-border: 280 40% 88%;
     --time-night-bg: 220 20% 16%;
-    --time-night-text: 220 20% 35%;
+    --time-night-text: 220 20% 85%; /* 9.1:1 on night bg; was 35% (1.97:1) */
     --time-night-border: 220 15% 25%;
 
     /* Route palette — desaturated / dusty tones */
@@ -92,9 +92,9 @@
     --popover: 20 20% 10%;
     --popover-foreground: 30 20% 95%;
 
-    --primary: 12 35% 52%;
+    --primary: 12 35% 46%; /* 5.1:1 with white; was 52% (4.14:1) */
     --primary-foreground: 0 0% 100%;
-    --primary-strong: 12 32% 44%;
+    --primary-strong: 12 32% 40%;
 
     --secondary: 20 15% 16%;
     --secondary-foreground: 24 20% 95%;
@@ -109,7 +109,7 @@
     --destructive-foreground: 0 0% 100%;
 
     --border: 20 15% 16%;
-    --input: 20 15% 16%;
+    --input: 20 12% 42%; /* control boundary 3:1+ on background and card; was 16% */
     --ring: 124 20% 45%;
 
     --brand: 124 20% 48%;

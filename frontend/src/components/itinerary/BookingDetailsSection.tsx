@@ -1120,7 +1120,7 @@ export function BookingDetailsSection({
   }
 
   const inputClass = cn(
-    "h-8 w-full rounded-md border border-border/60 bg-background px-2.5 text-xs text-foreground outline-none transition-colors duration-150",
+    "h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none transition-colors duration-150",
     "focus:border-brand/40 focus:ring-1 focus:ring-brand/20",
     "placeholder:text-muted-foreground/40",
     saving && "opacity-60"
@@ -1318,7 +1318,7 @@ export function BookingDetailsSection({
                       onChange={(e) => setCurrencySearch(e.target.value)}
                       placeholder="Search currency..."
                       autoFocus
-                      className="h-7 w-full rounded-md border border-border/60 bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground/50 focus:border-brand/40 focus:outline-none focus:ring-1 focus:ring-brand/20"
+                      className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground/50 focus:border-brand/40 focus:outline-none focus:ring-1 focus:ring-brand/20"
                     />
                   </div>
                   <div className="max-h-48 overflow-y-auto p-1">
