@@ -245,10 +245,19 @@ describe("trip page open timing with progressive rendering", () => {
     const order = (name: string) =>
       timer.mark.mock.invocationCallOrder[marks().indexOf(name)];
     expect(order("title_visible")).toBeLessThan(order("places_usable"));
-    await waitFor(() =>
-      expect(timer.finish).toHaveBeenCalledWith({
+    await waitFor(() => expect(timer.finish).toHaveBeenCalledTimes(1));
+    // `finish` gets a lazy getter, evaluated by the timer at send time.
+    const getter = timer.finish.mock.calls[0][0] as () => unknown;
+    expect(getter()).toEqual(
+      // trip_phase depends on today's date, so it is not pinned here.
+      expect.objectContaining({
+        trip_id: "trip-1",
+        role: "owner",
+        has_dates: true,
         place_count: 1,
         day_count: 0,
+        planned_day_count: 0,
+        route_count: 0,
       })
     );
   });

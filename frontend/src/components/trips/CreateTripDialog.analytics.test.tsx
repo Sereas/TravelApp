@@ -55,11 +55,14 @@ describe("CreateTripDialog analytics", () => {
     await open();
     await submit();
     await waitFor(() =>
-      expect(track).toHaveBeenCalledWith("trip_created", { has_dates: false })
+      expect(track).toHaveBeenCalledWith("trip_created", {
+        trip_id: "t1",
+        has_dates: false,
+      })
     );
   });
 
-  it("tracks trip_created with the inclusive duration", async () => {
+  it("tracks trip_created with a duration bucket, not exact days", async () => {
     await open();
     await userEvent.click(
       screen.getByRole("button", { name: /pick start date/i })
@@ -70,11 +73,13 @@ describe("CreateTripDialog analytics", () => {
     await submit();
     await waitFor(() =>
       expect(track).toHaveBeenCalledWith("trip_created", {
+        trip_id: "t1",
         has_dates: true,
-        duration_days: 5,
+        duration_bucket: "4-7",
       })
     );
     expect(JSON.stringify(track.mock.calls)).not.toContain("Secret Trip");
+    expect(JSON.stringify(track.mock.calls)).not.toContain("duration_days");
   });
 
   it("does not track when creation fails", async () => {

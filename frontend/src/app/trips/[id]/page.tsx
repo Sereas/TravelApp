@@ -53,6 +53,7 @@ import {
   type TripOpenTimer,
 } from "@/lib/analytics/trip-open-timer";
 import { TripOpenTimerContext } from "@/lib/analytics/trip-open-context";
+import { deriveTripSnapshot } from "@/lib/analytics/trip-snapshot";
 
 /** The dates the user is trying to move the trip to (and came from). */
 interface DateChangeTarget {
@@ -334,20 +335,41 @@ export default function TripDetailPage() {
   }, [openTimer, tripReady, locationsReady]);
 
   const itineraryLoaded = itinerary != null;
-  const placeCount = locations.length;
-  const dayCount = itinerary?.days.length ?? 0;
+  // Latest data for the lazy `finish` getter below. Updated in an effect so
+  // the getter (run once at send time) sees late-arriving members too.
+  const snapshotInput = useRef({ trip, locations, itinerary, tripMembers });
+  useEffect(() => {
+    snapshotInput.current = { trip, locations, itinerary, tripMembers };
+  });
   useEffect(() => {
     if (!openTimer || !tripReady || !locationsReady || !itineraryLoaded) return;
-    openTimer.finish({ place_count: placeCount, day_count: dayCount });
+    openTimer.finish(() => {
+      const cur = snapshotInput.current;
+      const base = {
+        place_count: cur.locations.length,
+        day_count: cur.itinerary?.days.length ?? 0,
+      };
+      // A client-side switch to another trip must not tag the old trip's
+      // state with the new trip's open.
+      if (!cur.trip || cur.trip.id !== tripId) return base;
+      try {
+        return {
+          ...deriveTripSnapshot({
+            trip: cur.trip,
+            locations: cur.locations,
+            itinerary: cur.itinerary,
+            members: cur.tripMembers,
+            role: cur.trip.role,
+          }),
+          ...base,
+        };
+      } catch {
+        // analytics must never take the page down
+        return base;
+      }
+    });
     afterPaint(() => openTimer.mark("itinerary_ready"));
-  }, [
-    openTimer,
-    tripReady,
-    locationsReady,
-    itineraryLoaded,
-    placeCount,
-    dayCount,
-  ]);
+  }, [openTimer, tripId, tripReady, locationsReady, itineraryLoaded]);
 
   if (error) {
     return (

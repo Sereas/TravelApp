@@ -34,8 +34,41 @@ describe("SharedTripPage analytics", () => {
     });
     render(<SharedTripPage />);
     await waitFor(() =>
-      expect(track).toHaveBeenCalledWith("shared_trip_viewed", { result: "ok" })
+      expect(track).toHaveBeenCalledWith("shared_trip_viewed", {
+        result: "ok",
+        trip_phase: "undated",
+        device: "desktop",
+      })
     );
+  });
+
+  it("adds a coarse phase and device, never ids, names or dates", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      (q: string) => ({ matches: q.includes("767") }) as MediaQueryList
+    );
+    mockGetShared.mockResolvedValue({
+      trip: {
+        name: "Secret Trip",
+        start_date: "2000-01-01",
+        end_date: "2000-01-05",
+      },
+      locations: [],
+      itinerary: { days: [] },
+    });
+    render(<SharedTripPage />);
+    await waitFor(() =>
+      expect(track).toHaveBeenCalledWith("shared_trip_viewed", {
+        result: "ok",
+        trip_phase: "after",
+        device: "mobile",
+      })
+    );
+    const json = JSON.stringify(track.mock.calls);
+    expect(json).not.toContain("Secret Trip");
+    expect(json).not.toContain("2000");
+    expect(json).not.toContain("trip_id");
+    vi.unstubAllGlobals();
   });
 
   it("tracks result=not_found for 404", async () => {
@@ -45,6 +78,7 @@ describe("SharedTripPage analytics", () => {
     await waitFor(() =>
       expect(track).toHaveBeenCalledWith("shared_trip_viewed", {
         result: "not_found",
+        device: "desktop",
       })
     );
   });
@@ -55,6 +89,7 @@ describe("SharedTripPage analytics", () => {
     await waitFor(() =>
       expect(track).toHaveBeenCalledWith("shared_trip_viewed", {
         result: "error",
+        device: "desktop",
       })
     );
     expect(JSON.stringify(track.mock.calls)).not.toContain("SECRETTOKEN");

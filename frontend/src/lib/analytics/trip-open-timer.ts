@@ -1,4 +1,6 @@
 import { track } from "./index";
+import { deviceKind } from "./device";
+import type { TripSnapshot } from "./trip-snapshot";
 
 /**
  * Measures how long opening a trip takes from the user's point of view.
@@ -6,8 +8,9 @@ import { track } from "./index";
  * the `trip_open:*` User Timing marks and `window.__tripOpenTimings`.
  *
  * Measurement only. Nothing here changes loading behaviour. State is in
- * memory (module variables) and never persisted; no trip id, name or other
- * free text is ever sent.
+ * memory (module variables) and never persisted. Policy: opaque ids yes; names,
+ * notes, emails, exact dates, query text no. The event carries `trip_id` plus the
+ * snapshot fields (see `trip-snapshot.ts`): coarse phase and raw counts only.
  *
  * `nav` detection:
  *   - "soft": the user clicked a trip card (`markTripNavigation`) less than
@@ -27,16 +30,32 @@ export type TripOpenMilestone =
   | "itinerary_ready"
   | "map_ready";
 
-export interface TripOpenExtra {
+export interface TripOpenExtra extends Partial<TripSnapshot> {
   place_count: number;
   day_count: number;
 }
 
+/** Snapshot fields forwarded to the event (everything else is dropped). */
+const SNAPSHOT_KEYS = [
+  "trip_id",
+  "role",
+  "has_dates",
+  "trip_phase",
+  "days_to_start",
+  "planned_day_count",
+  "route_count",
+  "member_count",
+] as const;
+
 export interface TripOpenTimer {
   /** Record a milestone (first call per name wins). */
   mark(name: TripOpenMilestone): void;
-  /** Provide the final counts; sends the event if all required marks exist. */
-  finish(extra: TripOpenExtra): void;
+  /**
+   * Provide the final counts; sends the event if all required marks exist.
+   * A function is evaluated once, at send time (never after), so the event
+   * carries the latest state without recomputing on every change.
+   */
+  finish(extra: TripOpenExtra | (() => TripOpenExtra)): void;
   /** Call from effect cleanup. Disposes silently unless re-acquired at once. */
   release(): void;
 }
@@ -86,20 +105,6 @@ function bucket(count: number): "0-20" | "21-60" | "61+" {
   return "61+";
 }
 
-function deviceKind(): "mobile" | "desktop" {
-  try {
-    if (
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(max-width: 767px)").matches
-    ) {
-      return "mobile";
-    }
-  } catch {
-    // fall through
-  }
-  return "desktop";
-}
-
 export function startTripOpen(tripId: string): TripOpenTimer {
   if (active && active.tripId === tripId) {
     const existing = active.timer as InternalTimer;
@@ -131,7 +136,10 @@ export function startTripOpen(tripId: string): TripOpenTimer {
   openedTrips.add(tripId);
 
   const marks: Partial<Record<TripOpenMilestone, number>> = {};
-  let extra: TripOpenExtra = { place_count: 0, day_count: 0 };
+  let extraSource: TripOpenExtra | (() => TripOpenExtra) = {
+    place_count: 0,
+    day_count: 0,
+  };
   // sent: the PostHog event went out. disposed: the timer is dead (marks
   // ignored). Marks after `sent` still feed the lab hooks (User Timing +
   // window.__tripOpenTimings), e.g. a map that loads after the event.
@@ -163,6 +171,12 @@ export function startTripOpen(tripId: string): TripOpenTimer {
     sent = true;
     stopSending();
     const complete = requiredDone();
+    let extra: TripOpenExtra;
+    try {
+      extra = typeof extraSource === "function" ? extraSource() : extraSource;
+    } catch {
+      extra = { place_count: 0, day_count: 0 };
+    }
     const props: Record<string, unknown> = {};
     for (const name of [
       "title_visible",
@@ -178,6 +192,9 @@ export function startTripOpen(tripId: string): TripOpenTimer {
     props.place_count = extra.place_count;
     props.place_bucket = bucket(extra.place_count);
     props.day_count = extra.day_count;
+    for (const key of SNAPSHOT_KEYS) {
+      if (extra[key] !== undefined) props[key] = extra[key];
+    }
     props.device = deviceKind();
     props.timed_out = reason === "timeout" && !complete;
     props.abandoned = reason === "hidden" && !complete;
@@ -216,7 +233,7 @@ export function startTripOpen(tripId: string): TripOpenTimer {
     },
     finish(next) {
       if (sent || disposed) return;
-      extra = next;
+      extraSource = next;
       maybeSend();
     },
     dispose() {

@@ -268,6 +268,82 @@ describe("properties", () => {
     expect(props().place_bucket).toBe(bucket);
   });
 
+  it("passes the trip snapshot fields through, and nothing else", () => {
+    const timer = startTripOpen("t1");
+    timer.finish({
+      place_count: 6,
+      day_count: 3,
+      trip_id: "11111111-1111-4111-8111-111111111111",
+      role: "owner",
+      has_dates: true,
+      trip_phase: "before",
+      days_to_start: "8-30",
+      planned_day_count: 2,
+      route_count: 1,
+      member_count: 2,
+      // Not part of the contract: must be dropped, never forwarded.
+      name: "Secret",
+    } as never);
+    markAll(timer);
+    expect(props()).toMatchObject({
+      trip_id: "11111111-1111-4111-8111-111111111111",
+      role: "owner",
+      has_dates: true,
+      trip_phase: "before",
+      days_to_start: "8-30",
+      place_count: 6,
+      day_count: 3,
+      planned_day_count: 2,
+      route_count: 1,
+      member_count: 2,
+    });
+    expect("name" in props()).toBe(false);
+    expect(JSON.stringify(props())).not.toContain("Secret");
+  });
+
+  it("omits optional snapshot fields that are not provided", () => {
+    const timer = startTripOpen("t1");
+    timer.finish({
+      place_count: 0,
+      day_count: 0,
+      trip_id: "x",
+      has_dates: false,
+      trip_phase: "undated",
+      planned_day_count: 0,
+      route_count: 0,
+    });
+    markAll(timer);
+    for (const k of ["role", "days_to_start", "member_count"]) {
+      expect(k in props()).toBe(false);
+    }
+  });
+
+  it("evaluates a lazy extra only at send time, with the latest state", () => {
+    let members = 1;
+    const getter = vi.fn(() => ({
+      place_count: 2,
+      day_count: 1,
+      member_count: members,
+    }));
+    const timer = startTripOpen("t1");
+    timer.finish(getter);
+    expect(getter).not.toHaveBeenCalled();
+    members = 3; // a late-arriving members response
+    markAll(timer);
+    expect(getter).toHaveBeenCalledTimes(1);
+    expect(props().member_count).toBe(3);
+  });
+
+  it("does not evaluate a lazy extra once the event was sent", () => {
+    const timer = startTripOpen("t1");
+    timer.finish({ place_count: 1, day_count: 1 });
+    markAll(timer);
+    expect(track).toHaveBeenCalledTimes(1);
+    const getter = vi.fn(() => ({ place_count: 9, day_count: 9 }));
+    timer.finish(getter);
+    expect(getter).not.toHaveBeenCalled();
+  });
+
   it("reports day_count", () => {
     const timer = startTripOpen("t1");
     timer.finish({ place_count: 1, day_count: 7 });

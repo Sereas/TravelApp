@@ -37,6 +37,8 @@ import {
 } from "@/lib/api";
 import { ReadOnlyProvider } from "@/lib/read-only-context";
 import { track } from "@/lib/analytics";
+import { deviceKind } from "@/lib/analytics/device";
+import { tripPhase } from "@/lib/analytics/trip-snapshot";
 import { LoadingSpinner } from "@/components/feedback/LoadingSpinner";
 import { Globe } from "lucide-react";
 import { TripView } from "@/features/trip-view";
@@ -196,13 +198,27 @@ export default function SharedTripPage() {
       try {
         const result = await api.sharing.getSharedTrip(token);
         setData(result);
-        track("shared_trip_viewed", { result: "ok" });
+        track("shared_trip_viewed", {
+          result: "ok",
+          trip_phase: tripPhase(
+            result.trip.start_date,
+            result.trip.end_date,
+            new Date()
+          ),
+          device: deviceKind(),
+        });
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
-          track("shared_trip_viewed", { result: "not_found" });
+          track("shared_trip_viewed", {
+            result: "not_found",
+            device: deviceKind(),
+          });
           setError("This shared link is no longer valid.");
         } else {
-          track("shared_trip_viewed", { result: "error" });
+          track("shared_trip_viewed", {
+            result: "error",
+            device: deviceKind(),
+          });
           setError("Failed to load shared trip.");
         }
       } finally {

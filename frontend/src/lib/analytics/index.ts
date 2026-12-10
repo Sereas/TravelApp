@@ -1,4 +1,11 @@
 import posthog from "posthog-js";
+import type { DeviceKind } from "./device";
+import type {
+  DaysToStartBucket,
+  DurationBucket,
+  SnapshotRole,
+  TripPhase,
+} from "./trip-snapshot";
 
 /**
  * Single entry point for product analytics. Components import only from here,
@@ -6,6 +13,7 @@ import posthog from "posthog-js";
  * safe no-op before PostHog is initialised (local dev, CI, Playwright).
  *
  * Event properties are typed per event and contain no free text by design.
+ * Policy: opaque ids (`trip_id`) yes; names, notes, emails, exact dates, query text no.
  */
 
 export type AuthMethod = "password" | "google" | "email";
@@ -31,7 +39,11 @@ export interface EventMap {
   };
   page_not_found: { path: string };
   // Explicit events (design section 2.5)
-  trip_created: { has_dates: boolean; duration_days?: number };
+  trip_created: {
+    trip_id: string;
+    has_dates: boolean;
+    duration_bucket?: DurationBucket;
+  };
   trip_deleted: undefined;
   trip_dates_changed: { action: string };
   location_added: {
@@ -73,7 +85,12 @@ export interface EventMap {
   invite_accepted: undefined;
   invite_signup_clicked: undefined;
   invite_login_clicked: undefined;
-  shared_trip_viewed: { result: "ok" | "not_found" | "error" };
+  // No trip id: the public response has none and must not get one.
+  shared_trip_viewed: {
+    result: "ok" | "not_found" | "error";
+    trip_phase?: TripPhase;
+    device: DeviceKind;
+  };
   shared_trip_cta_clicked: undefined;
   trip_opened: {
     title_visible_ms?: number;
@@ -85,7 +102,16 @@ export interface EventMap {
     place_count: number;
     place_bucket: "0-20" | "21-60" | "61+";
     day_count: number;
-    device: "mobile" | "desktop";
+    // Trip snapshot (opaque id + coarse phase + raw counts; no names/dates).
+    trip_id?: string;
+    role?: SnapshotRole;
+    has_dates?: boolean;
+    trip_phase?: TripPhase;
+    days_to_start?: DaysToStartBucket;
+    planned_day_count?: number;
+    route_count?: number;
+    member_count?: number;
+    device: DeviceKind;
     timed_out: boolean;
     abandoned: boolean;
   };

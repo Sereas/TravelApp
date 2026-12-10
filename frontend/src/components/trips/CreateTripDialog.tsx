@@ -18,6 +18,7 @@ import {
 import { ErrorBanner } from "@/components/feedback/ErrorBanner";
 import { api, type Trip } from "@/lib/api";
 import { track } from "@/lib/analytics";
+import { durationBucket } from "@/lib/analytics/trip-snapshot";
 
 interface CreateTripDialogProps {
   trigger: React.ReactNode;
@@ -68,8 +69,11 @@ export function CreateTripDialog({
       const durationDays =
         startDate && endDate ? differenceInDays(endDate, startDate) + 1 : null;
       track("trip_created", {
+        trip_id: trip.id,
         has_dates: durationDays !== null,
-        ...(durationDays !== null ? { duration_days: durationDays } : {}),
+        ...(durationDays !== null
+          ? { duration_bucket: durationBucket(durationDays) }
+          : {}),
       });
       onCreated(trip);
       setOpen(false);

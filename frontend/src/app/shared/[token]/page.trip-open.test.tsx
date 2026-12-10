@@ -27,7 +27,10 @@ it("never starts the trip-open timer or emits trip_opened", async () => {
   });
   render(<SharedTripPage />);
   await waitFor(() =>
-    expect(track).toHaveBeenCalledWith("shared_trip_viewed", { result: "ok" })
+    expect(track).toHaveBeenCalledWith(
+      "shared_trip_viewed",
+      expect.objectContaining({ result: "ok" })
+    )
   );
   expect(startTripOpen).not.toHaveBeenCalled();
   expect(track).not.toHaveBeenCalledWith("trip_opened", expect.anything());

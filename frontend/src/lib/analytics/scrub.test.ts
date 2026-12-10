@@ -130,6 +130,25 @@ describe("scrubEvent", () => {
       ...over,
     }) as never;
 
+  it("keeps a trip_id property while still scrubbing token URLs", () => {
+    const tripId = "11111111-1111-4111-8111-111111111111";
+    const cr = scrubEvent(
+      base({
+        event: "trip_opened",
+        properties: {
+          trip_id: tripId,
+          $current_url: `https://x.app/shared/${TOKEN}`,
+          $pathname: `/invite/${TOKEN}`,
+        },
+      })
+    )!;
+    const props = cr.properties as Record<string, unknown>;
+    expect(props.trip_id).toBe(tripId);
+    expect(props.$current_url).toBe("https://x.app/shared/:token");
+    expect(props.$pathname).toBe("/invite/:token");
+    expect(JSON.stringify(cr)).not.toContain(TOKEN);
+  });
+
   it("scrubs every URL-bearing property (design section 0.3)", () => {
     const cr = scrubEvent(
       base({
