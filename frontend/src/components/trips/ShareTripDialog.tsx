@@ -61,7 +61,9 @@ export function ShareTripDialog({
 
   const [error, setError] = useState<string | null>(null);
 
-  const fetchAll = useCallback(async () => {
+  /** Whether the trip has a public share link; `undefined` when unknown (non-owner, or lookup failed). */
+  const fetchAll = useCallback(async (): Promise<boolean | undefined> => {
+    let hasShareLink: boolean | undefined;
     setError(null);
     setMembersLoading(true);
     try {
@@ -75,22 +77,39 @@ export function ShareTripDialog({
         ]);
         if (invites.status === "fulfilled")
           setActiveLink(invites.value[0] ?? null);
-        if (shareData.status === "fulfilled") setShare(shareData.value);
+        if (shareData.status === "fulfilled") {
+          setShare(shareData.value);
+          hasShareLink = shareData.value != null;
+        }
       }
     } catch {
       setError("Failed to load sharing info");
     } finally {
       setMembersLoading(false);
     }
+    return hasShareLink;
   }, [tripId, isOwner]);
 
   useEffect(() => {
-    if (open) {
-      fetchAll();
-      setLinkCopied(false);
-      setShareCopied(false);
-    }
-  }, [open, fetchAll]);
+    if (!open) return;
+    let cancelled = false;
+    // Reported once the share state is known, so `has_share_link` is real.
+    void fetchAll().then((hasShareLink) => {
+      if (cancelled) return;
+      track("share_dialog_opened", {
+        trip_id: tripId,
+        ...(hasShareLink === undefined ? {} : { has_share_link: hasShareLink }),
+        ...(userRole === "owner" || userRole === "editor"
+          ? { role: userRole }
+          : {}),
+      });
+    });
+    setLinkCopied(false);
+    setShareCopied(false);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, fetchAll, tripId, userRole]);
 
   // --- Invite link handlers ---
   async function handleCreateLink() {
@@ -98,7 +117,7 @@ export function ShareTripDialog({
     setError(null);
     try {
       const link = await api.members.createInvitation(tripId);
-      track("invite_link_created");
+      track("invite_link_created", { trip_id: tripId });
       setActiveLink(link);
       setLinkCopied(false);
     } catch {
@@ -111,7 +130,7 @@ export function ShareTripDialog({
   async function handleCopyLink(url: string) {
     try {
       await navigator.clipboard.writeText(url);
-      track("invite_link_copied");
+      track("invite_link_copied", { trip_id: tripId });
       setLinkCopied(true);
       setTimeout(() => setLinkCopied(false), 2000);
     } catch {
@@ -123,7 +142,7 @@ export function ShareTripDialog({
     if (!activeLink) return;
     try {
       await api.members.revokeInvitation(tripId, activeLink.id);
-      track("invite_link_revoked");
+      track("invite_link_revoked", { trip_id: tripId });
       setActiveLink(null);
     } catch {
       setError("Failed to revoke invite link");
@@ -134,7 +153,7 @@ export function ShareTripDialog({
   async function handleRemoveMember(memberId: string) {
     try {
       await api.members.removeMember(tripId, memberId);
-      track("member_removed");
+      track("member_removed", { trip_id: tripId });
       setMembers((prev) => prev.filter((m) => m.id !== memberId));
     } catch {
       setError("Failed to remove member");
@@ -147,7 +166,7 @@ export function ShareTripDialog({
     setError(null);
     try {
       const result = await api.sharing.createShare(tripId);
-      track("share_link_enabled");
+      track("share_link_enabled", { trip_id: tripId });
       setShare(result);
     } catch {
       setError("Failed to enable sharing");
@@ -161,7 +180,7 @@ export function ShareTripDialog({
     setError(null);
     try {
       await api.sharing.revokeShare(tripId);
-      track("share_link_disabled");
+      track("share_link_disabled", { trip_id: tripId });
       setShare(null);
     } catch {
       setError("Failed to disable sharing");
@@ -174,7 +193,7 @@ export function ShareTripDialog({
     if (!share) return;
     try {
       await navigator.clipboard.writeText(share.share_url);
-      track("share_link_copied");
+      track("share_link_copied", { trip_id: tripId });
       setShareCopied(true);
       setTimeout(() => setShareCopied(false), 2000);
     } catch {

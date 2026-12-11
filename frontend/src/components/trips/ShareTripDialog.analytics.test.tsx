@@ -85,6 +85,10 @@ beforeEach(() => {
   m.revokeShare.mockResolvedValue(undefined);
 });
 
+/** Every tracked event name except the dialog-open one. */
+const eventsExceptOpen = () =>
+  track.mock.calls.filter((c) => c[0] !== "share_dialog_opened");
+
 const click = async (name: string | RegExp) =>
   userEvent.click(await screen.findByRole("button", { name }));
 
@@ -93,7 +97,9 @@ describe("ShareTripDialog analytics — invites and members", () => {
     setup();
     await click(/create invite link/i);
     await waitFor(() =>
-      expect(track).toHaveBeenCalledWith("invite_link_created")
+      expect(track).toHaveBeenCalledWith("invite_link_created", {
+        trip_id: "t1",
+      })
     );
   });
 
@@ -102,7 +108,7 @@ describe("ShareTripDialog analytics — invites and members", () => {
     setup();
     await click(/create invite link/i);
     await screen.findByText(/failed to create invite link/i);
-    expect(track).not.toHaveBeenCalled();
+    expect(eventsExceptOpen()).toEqual([]);
   });
 
   it("tracks invite_link_copied without the URL", async () => {
@@ -110,7 +116,9 @@ describe("ShareTripDialog analytics — invites and members", () => {
     setup();
     await click("Copy invite link");
     await waitFor(() =>
-      expect(track).toHaveBeenCalledWith("invite_link_copied")
+      expect(track).toHaveBeenCalledWith("invite_link_copied", {
+        trip_id: "t1",
+      })
     );
     expect(JSON.stringify(track.mock.calls)).not.toContain("SECRET");
   });
@@ -126,7 +134,9 @@ describe("ShareTripDialog analytics — invites and members", () => {
     ).at(-1)!;
     await userEvent.click(confirm);
     await waitFor(() =>
-      expect(track).toHaveBeenCalledWith("invite_link_revoked")
+      expect(track).toHaveBeenCalledWith("invite_link_revoked", {
+        trip_id: "t1",
+      })
     );
     expect(JSON.stringify(track.mock.calls)).not.toContain("SECRET");
   });
@@ -137,7 +147,7 @@ describe("ShareTripDialog analytics — invites and members", () => {
     setup();
     await click("Copy invite link");
     await screen.findByText(/failed to copy link/i);
-    expect(track).not.toHaveBeenCalled();
+    expect(eventsExceptOpen()).toEqual([]);
   });
 
   it("tracks member_removed after success and not on failure", async () => {
@@ -146,7 +156,9 @@ describe("ShareTripDialog analytics — invites and members", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Remove" })
     );
-    await waitFor(() => expect(track).toHaveBeenCalledWith("member_removed"));
+    await waitFor(() =>
+      expect(track).toHaveBeenCalledWith("member_removed", { trip_id: "t1" })
+    );
     expect(JSON.stringify(track.mock.calls)).not.toContain("ed@example.test");
   });
 
@@ -158,7 +170,7 @@ describe("ShareTripDialog analytics — invites and members", () => {
       await screen.findByRole("button", { name: "Remove" })
     );
     await screen.findByText(/failed to remove member/i);
-    expect(track).not.toHaveBeenCalled();
+    expect(eventsExceptOpen()).toEqual([]);
   });
 });
 
@@ -167,7 +179,9 @@ describe("ShareTripDialog analytics — public link", () => {
     setup();
     await click(/enable public link/i);
     await waitFor(() =>
-      expect(track).toHaveBeenCalledWith("share_link_enabled")
+      expect(track).toHaveBeenCalledWith("share_link_enabled", {
+        trip_id: "t1",
+      })
     );
   });
 
@@ -176,7 +190,7 @@ describe("ShareTripDialog analytics — public link", () => {
     setup();
     await click(/enable public link/i);
     await screen.findByText(/failed to enable sharing/i);
-    expect(track).not.toHaveBeenCalled();
+    expect(eventsExceptOpen()).toEqual([]);
   });
 
   it("tracks share_link_copied and share_link_disabled", async () => {
@@ -184,7 +198,7 @@ describe("ShareTripDialog analytics — public link", () => {
     setup();
     await click("Copy public link");
     await waitFor(() =>
-      expect(track).toHaveBeenCalledWith("share_link_copied")
+      expect(track).toHaveBeenCalledWith("share_link_copied", { trip_id: "t1" })
     );
     await userEvent.click(
       await screen.findByRole("button", { name: "Disable" })
@@ -194,8 +208,115 @@ describe("ShareTripDialog analytics — public link", () => {
     ).at(-1)!;
     await userEvent.click(confirm);
     await waitFor(() =>
-      expect(track).toHaveBeenCalledWith("share_link_disabled")
+      expect(track).toHaveBeenCalledWith("share_link_disabled", {
+        trip_id: "t1",
+      })
     );
     expect(JSON.stringify(track.mock.calls)).not.toContain("SECRET");
+  });
+});
+
+describe("ShareTripDialog analytics — dialog opened", () => {
+  it("reports the open once the share state is known (no link)", async () => {
+    setup();
+    await waitFor(() =>
+      expect(track).toHaveBeenCalledWith("share_dialog_opened", {
+        trip_id: "t1",
+        has_share_link: false,
+        role: "owner",
+      })
+    );
+    expect(
+      track.mock.calls.filter((c) => c[0] === "share_dialog_opened")
+    ).toHaveLength(1);
+  });
+
+  it("reports has_share_link true when a public link exists", async () => {
+    m.getShare.mockResolvedValue(SHARE);
+    setup();
+    await waitFor(() =>
+      expect(track).toHaveBeenCalledWith("share_dialog_opened", {
+        trip_id: "t1",
+        has_share_link: true,
+        role: "owner",
+      })
+    );
+    expect(JSON.stringify(track.mock.calls)).not.toContain("SECRET");
+  });
+
+  it("omits has_share_link when the share lookup fails, and omits an unknown role", async () => {
+    m.getShare.mockRejectedValue(new Error("x"));
+    render(
+      <ShareTripDialog
+        tripId="t1"
+        open
+        onOpenChange={() => {}}
+        userRole={null}
+      />
+    );
+    await waitFor(() =>
+      expect(track).toHaveBeenCalledWith("share_dialog_opened", {
+        trip_id: "t1",
+      })
+    );
+  });
+
+  it("omits has_share_link for an editor (share state is owner-only)", async () => {
+    render(
+      <ShareTripDialog
+        tripId="t1"
+        open
+        onOpenChange={() => {}}
+        userRole="editor"
+      />
+    );
+    await waitFor(() =>
+      expect(track).toHaveBeenCalledWith("share_dialog_opened", {
+        trip_id: "t1",
+        role: "editor",
+      })
+    );
+    expect(m.getShare).not.toHaveBeenCalled();
+  });
+
+  it("does not report while the dialog is closed", async () => {
+    render(
+      <ShareTripDialog
+        tripId="t1"
+        open={false}
+        onOpenChange={() => {}}
+        userRole="owner"
+      />
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(track).not.toHaveBeenCalled();
+  });
+
+  it("does not report when it closes before the load finishes", async () => {
+    let release!: (v: unknown[]) => void;
+    m.listMembers.mockReturnValue(
+      new Promise((res) => {
+        release = res;
+      })
+    );
+    const { rerender } = render(
+      <ShareTripDialog
+        tripId="t1"
+        open
+        onOpenChange={() => {}}
+        userRole="owner"
+      />
+    );
+    rerender(
+      <ShareTripDialog
+        tripId="t1"
+        open={false}
+        onOpenChange={() => {}}
+        userRole="owner"
+      />
+    );
+    release([MEMBER]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(track).not.toHaveBeenCalled();
   });
 });

@@ -44,7 +44,7 @@ export default function InvitePage() {
         if (user) {
           try {
             const result = await api.members.acceptInvitation(token);
-            track("invite_accepted");
+            track("invite_accepted", { trip_id: result.trip_id });
             router.replace(`/trips/${result.trip_id}`);
             return;
           } catch (acceptErr) {

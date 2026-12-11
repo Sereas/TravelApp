@@ -79,10 +79,10 @@ vi.mock("next/navigation", () => ({
 }));
 
 const track = vi.fn();
-// trip_opened (open-time measurement) has its own test file.
+// trip_opened (open-time measurement) and trip_progress have their own test files.
 vi.mock("@/lib/analytics", () => ({
   track: (...a: unknown[]) => {
-    if (a[0] !== "trip_opened") track(...a);
+    if (a[0] !== "trip_opened" && a[0] !== "trip_progress") track(...a);
   },
 }));
 

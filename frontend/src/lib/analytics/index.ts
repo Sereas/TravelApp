@@ -1,5 +1,7 @@
 import posthog from "posthog-js";
 import type { DeviceKind } from "./device";
+import type { PlaceSearchEnded } from "./place-search-session";
+import type { TripProgressProps } from "./trip-progress";
 import type {
   DaysToStartBucket,
   DurationBucket,
@@ -74,15 +76,23 @@ export interface EventMap {
   itinerary_locations_scheduled: { count: number };
   itinerary_locations_reordered: { count: number };
   route_created: { transport_mode: string; stop_count: number };
-  invite_link_created: undefined;
-  invite_link_copied: undefined;
-  invite_link_revoked: undefined;
-  member_removed: undefined;
-  share_link_enabled: undefined;
-  share_link_copied: undefined;
-  share_link_disabled: undefined;
+  // Share dialog: owners/editors are members, so these carry the trip id.
+  share_dialog_opened: {
+    trip_id: string;
+    /** Omitted when unknown: only owners can read the share state. */
+    has_share_link?: boolean;
+    role?: SnapshotRole;
+  };
+  invite_link_created: { trip_id: string };
+  invite_link_copied: { trip_id: string };
+  invite_link_revoked: { trip_id: string };
+  member_removed: { trip_id: string };
+  share_link_enabled: { trip_id: string };
+  share_link_copied: { trip_id: string };
+  share_link_disabled: { trip_id: string };
+  // Pre-membership views carry no trip id: invite_viewed, *_clicked.
   invite_viewed: { status: string };
-  invite_accepted: undefined;
+  invite_accepted: { trip_id: string };
   invite_signup_clicked: undefined;
   invite_login_clicked: undefined;
   // No trip id: the public response has none and must not get one.
@@ -115,6 +125,10 @@ export interface EventMap {
     timed_out: boolean;
     abandoned: boolean;
   };
+  // Raw counts on every change (editor only); thresholds live in dashboard SQL.
+  trip_progress: TripProgressProps;
+  // One per typeahead session; counts and an outcome, never query text.
+  place_search_ended: PlaceSearchEnded;
   trip_tab_viewed: { tab: string; read_only: boolean };
 }
 

@@ -92,7 +92,9 @@ describe("InvitePage analytics", () => {
     user = { id: "u1" };
     mockAccept.mockResolvedValue({ trip_id: "t1" });
     render(<InvitePage />);
-    await waitFor(() => expect(track).toHaveBeenCalledWith("invite_accepted"));
+    await waitFor(() =>
+      expect(track).toHaveBeenCalledWith("invite_accepted", { trip_id: "t1" })
+    );
     expect(mockReplace).toHaveBeenCalledWith("/trips/t1");
   });
 
@@ -101,7 +103,7 @@ describe("InvitePage analytics", () => {
     mockAccept.mockRejectedValue(new Error("net"));
     render(<InvitePage />);
     await screen.findByRole("button", { name: /sign up to join/i });
-    expect(track).not.toHaveBeenCalledWith("invite_accepted");
+    expect(track.mock.calls.map((c) => c[0])).not.toContain("invite_accepted");
   });
 
   it("never sends the token", async () => {

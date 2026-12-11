@@ -23,14 +23,20 @@
  *   * `consumeSession()` returns the current token and rotates to a fresh
  *     one — call it just before `resolvePlace()` so the next typing
  *     session starts a new billing session.
+ *   * Opt-in search telemetry (`searchTelemetry`): one `place_search_ended`
+ *     event per search session (counts and an outcome only, never the query).
+ *     Off by default so other consumers stay silent; the caller reports a pick
+ *     through `endSearch("selected", rank)`.
  *   * Read-only bail-out: when `useReadOnly()` is `true` the hook returns
  *     inert state, never generates a UUID, and never calls the API. This
  *     keeps shared/readonly trip views free of Google traffic.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api, type AutocompleteSuggestion } from "@/lib/api";
+import { track } from "@/lib/analytics";
+import { createPlaceSearchSession } from "@/lib/analytics/place-search-session";
 import { useReadOnly } from "@/lib/read-only-context";
 
 export interface UseAutocompleteOptions {
@@ -44,6 +50,8 @@ export interface UseAutocompleteOptions {
   regionCode?: string;
   /** Optional location bias circle. */
   locationBias?: { lat: number; lng: number; radius_m: number };
+  /** Enables `place_search_ended`; `tripId` is attached when known. */
+  searchTelemetry?: { tripId?: string };
 }
 
 export interface UseAutocompleteResult {
@@ -61,6 +69,11 @@ export interface UseAutocompleteResult {
   consumeSession: () => string | null;
   /** Clear the session token and cached suggestions. */
   resetSession: () => void;
+  /**
+   * Ends the open search session (no-op without telemetry or when none is
+   * open). `selected` takes the 1-based rank among the Google results.
+   */
+  endSearch: (outcome: "selected" | "abandoned", rank?: number) => void;
 }
 
 function normalise(q: string): string {
@@ -94,7 +107,10 @@ export function useAutocomplete(
     languageCode,
     regionCode,
     locationBias,
+    searchTelemetry,
   } = opts;
+  const telemetryOn = searchTelemetry !== undefined;
+  const telemetryTripId = searchTelemetry?.tripId;
 
   const isReadOnly = useReadOnly();
 
@@ -112,6 +128,33 @@ export function useAutocomplete(
   const abortControllerRef = useRef<AbortController | null>(null);
   // Debounce timer.
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // The session is created once; a trip id change is pushed into it by an
+  // effect, so it neither re-creates the session nor re-runs the fetch effect.
+  const search = useMemo(
+    () =>
+      telemetryOn
+        ? createPlaceSearchSession((props) =>
+            track("place_search_ended", props)
+          )
+        : null,
+    [telemetryOn]
+  );
+  useEffect(() => {
+    search?.setTripId(telemetryTripId);
+  }, [search, telemetryTripId]);
+
+  const suggestionCountRef = useRef(0);
+  const endSearch = useCallback(
+    (outcome: "selected" | "abandoned", rank?: number) => {
+      if (outcome === "selected") {
+        search?.select(rank, suggestionCountRef.current);
+      } else {
+        search?.abandon();
+      }
+    },
+    [search]
+  );
 
   const setQuery = useCallback((next: string) => {
     setQueryState(next);
@@ -134,6 +177,7 @@ export function useAutocomplete(
   }, []);
 
   const resetSession = useCallback(() => {
+    search?.abandon();
     sessionTokenRef.current = null;
     cacheRef.current.clear();
     if (abortControllerRef.current) {
@@ -143,7 +187,7 @@ export function useAutocomplete(
     setSuggestions([]);
     setError(null);
     setLoading(false);
-  }, []);
+  }, [search]);
 
   // Main effect: debounce, cache, fetch. Runs on every `query` change.
   useEffect(() => {
@@ -166,6 +210,7 @@ export function useAutocomplete(
     if (trimmed.length < minChars) {
       // Below threshold — clear dropdown content without touching the
       // network. Loading flag is reset so spinners hide.
+      search?.abandon();
       setSuggestions([]);
       setLoading(false);
       setError(null);
@@ -175,6 +220,8 @@ export function useAutocomplete(
     const cacheKey = normalise(trimmed);
     const cached = cacheRef.current.get(cacheKey);
     if (cached !== undefined) {
+      search?.start();
+      search?.results(cached.length);
       setSuggestions(cached);
       setLoading(false);
       setError(null);
@@ -192,6 +239,10 @@ export function useAutocomplete(
       abortControllerRef.current = ac;
 
       const sessionToken = ensureSessionToken();
+      // A search session begins with the first query actually sent, so
+      // keystrokes that never settle (typing a pasted URL) are not searches.
+      search?.start();
+      search?.querySent();
 
       // SKU: Autocomplete Requests (New). Billed FREE as Session Usage
       // when the session ends with a /resolve call sharing this token;
@@ -209,6 +260,7 @@ export function useAutocomplete(
           // Ignore if this request was aborted or superseded.
           if (ac.signal.aborted) return;
           cacheRef.current.set(cacheKey, response.suggestions);
+          search?.results(response.suggestions.length);
           setSuggestions(response.suggestions);
           setError(null);
           setLoading(false);
@@ -245,7 +297,15 @@ export function useAutocomplete(
     locationBias?.lng,
     locationBias?.radius_m,
     ensureSessionToken,
+    search,
   ]);
+
+  useEffect(() => {
+    suggestionCountRef.current = suggestions.length;
+  }, [suggestions]);
+
+  // Leaving mid-search (unmount, or telemetry target changed) = abandoned.
+  useEffect(() => () => search?.abandon(), [search]);
 
   // Cleanup on unmount — abort any in-flight request.
   useEffect(() => {
@@ -269,5 +329,6 @@ export function useAutocomplete(
     error,
     consumeSession,
     resetSession,
+    endSearch,
   };
 }

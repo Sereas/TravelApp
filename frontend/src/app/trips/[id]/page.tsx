@@ -54,6 +54,8 @@ import {
 } from "@/lib/analytics/trip-open-timer";
 import { TripOpenTimerContext } from "@/lib/analytics/trip-open-context";
 import { deriveTripSnapshot } from "@/lib/analytics/trip-snapshot";
+import { deriveTripProgress } from "@/lib/analytics/trip-progress";
+import { useTripProgress } from "@/lib/analytics/useTripProgress";
 
 /** The dates the user is trying to move the trip to (and came from). */
 interface DateChangeTarget {
@@ -370,6 +372,28 @@ export default function TripDetailPage() {
     });
     afterPaint(() => openTimer.mark("itinerary_ready"));
   }, [openTimer, tripId, tripReady, locationsReady, itineraryLoaded]);
+
+  // Editor progress (`trip_progress`): raw counts whenever they change. Only
+  // fed once everything for THIS trip has loaded, so the initial load and a
+  // switch to another trip never emit.
+  const progress =
+    tripReady && trip.id === tripId && locationsReady && itineraryLoaded
+      ? safeProgress()
+      : null;
+  function safeProgress() {
+    try {
+      return deriveTripProgress({
+        trip: trip!,
+        locations,
+        itinerary,
+        members: tripMembers,
+        role: trip!.role,
+      });
+    } catch {
+      return null; // analytics must never take the page down
+    }
+  }
+  useTripProgress(progress);
 
   if (error) {
     return (

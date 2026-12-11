@@ -213,6 +213,7 @@ async def get_route(
                 force_refresh=False,
                 google_routes_client=routes_client,
                 user_id=user_id,
+                trip_id=trip_id,
             )
         except LookupError:
             raise HTTPException(
@@ -384,6 +385,7 @@ async def recalculate_route_endpoint(
             force_refresh=force_refresh,
             google_routes_client=routes_client,
             user_id=user_id,
+            trip_id=trip_id,
         )
     except LookupError:
         raise HTTPException(

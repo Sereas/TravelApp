@@ -24,7 +24,9 @@ no departure time is sent); segments are labelled with ``estimate_basis``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -34,7 +36,7 @@ from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.clients.google_routes import GoogleRoutesClient
-from backend.app.core import google_guard
+from backend.app.core import analytics, google_guard
 from backend.app.core.config import get_settings
 from backend.app.models.schemas import (
     RouteSegmentResponse,
@@ -78,6 +80,58 @@ COOLDOWN_NO_ROUTE_TRANSIT_MINUTES = 4 * 60  # 4 hours
 # -------- Concurrency cap for Google Routes API calls --------
 # Per-request semaphore; avoids rate-limit spikes on long routes.
 GOOGLE_ROUTES_MAX_CONCURRENT_LEGS = 4
+
+
+# -------- Analytics --------
+
+
+@dataclass
+class _CalcStats:
+    """What one calculation request did, for the ``route_calc_finished`` event."""
+
+    leg_count: int
+    legs_computed: int  # recomputed this request and succeeded
+    legs_cached: int  # served from cache (a cached failure still counts as cached)
+    google_calls: int  # unique legs actually sent to Google (the billable calls)
+    legs_failed: int  # everything else: failed compute, quota refusal, bad input
+    outcome: str  # ok | partial | no_route | error | quota_refused
+    attempted: bool  # True when at least one leg needed Google (computed or refused)
+
+
+def _calc_outcome(*, quota_denied: bool, failed: int, computed: int, all_no_route: bool) -> str:
+    if quota_denied:
+        return "quota_refused"
+    if failed == 0:
+        return "ok"
+    if computed == 0:
+        return "no_route" if all_no_route else "error"
+    return "partial"
+
+
+def _emit_route_calc_finished(
+    user_id: str | UUID,
+    trip_id: str | UUID | None,
+    mode: str,
+    stats: _CalcStats,
+    duration_ms: float,
+) -> None:
+    """Fire-and-forget; analytics must never affect the request."""
+    with contextlib.suppress(Exception):
+        analytics.capture_event(
+            "route_calc_finished",
+            str(user_id),
+            {
+                "trip_id": str(trip_id) if trip_id else None,
+                "transport_mode": mode,
+                "leg_count": stats.leg_count,
+                "legs_computed": stats.legs_computed,
+                "legs_cached": stats.legs_cached,
+                "legs_failed": stats.legs_failed,
+                "google_calls": stats.google_calls,
+                "outcome": stats.outcome,
+                "duration_ms": duration_ms,
+            },
+        )
 
 
 # -------- Helpers --------
@@ -480,6 +534,7 @@ async def get_route_with_fresh_segments(
     google_routes_client: GoogleRoutesClient | None = None,
     *,
     user_id: str | UUID,
+    trip_id: str | UUID | None = None,
 ) -> RouteWithSegmentsResponse:
     """
     Load route and segments; for each segment decide reuse vs recompute (retry-on-view).
@@ -493,6 +548,11 @@ async def get_route_with_fresh_segments(
 
     ``user_id`` is the authenticated caller; it is the owner of the Google quota
     that gets reserved for any billable call.
+
+    ``trip_id`` is analytics-only (the ``route_calc_finished`` event). That event is
+    emitted once per request in which at least one leg needed computing: Google called,
+    refused by the cost guard (``quota_refused``), or not configured (``error``, no call
+    made). Pure cache reads and routes with < 2 stops emit none.
     """
     start = time.perf_counter()
     route_row = await run_in_threadpool(
@@ -566,7 +626,7 @@ async def get_route_with_fresh_segments(
     )
     loc_by_id = {str(r["location_id"]): r for r in (loc_rows.data or [])}
 
-    result = await _get_route_segments_impl(
+    result, stats = await _get_route_segments_impl(
         supabase,
         route_id,
         route,
@@ -594,6 +654,8 @@ async def get_route_with_fresh_segments(
         route_status=result.route_status,
         duration_ms=duration_ms,
     )
+    if stats.attempted:
+        _emit_route_calc_finished(user_id, trip_id, mode, stats, duration_ms)
     return result
 
 
@@ -655,7 +717,7 @@ async def _get_route_segments_impl(
     user_id: str | UUID,
     revision: int,
     persist_allowed: bool,
-) -> RouteWithSegmentsResponse:
+) -> tuple[RouteWithSegmentsResponse, _CalcStats]:
     """
     Inner async implementation for route segment computation.
 
@@ -784,6 +846,7 @@ async def _get_route_segments_impl(
     # ---------------------------------------------------------------------------
 
     google_results: dict[int, tuple[str, dict]] = {}  # seg_index → (cache_key, row)
+    google_calls = 0  # unique legs actually sent to Google
     quota_denied: set[int] = set()
 
     if needs_google and google_client is not None:
@@ -795,6 +858,7 @@ async def _get_route_segments_impl(
     if needs_google and google_client is not None:
         semaphore = asyncio.Semaphore(GOOGLE_ROUTES_MAX_CONCURRENT_LEGS)
         rep_keys = list(rep_by_key.keys())
+        google_calls = len(rep_keys)
         tasks = []
         for ck in rep_keys:
             s = seg_inputs[rep_by_key[ck]]
@@ -908,6 +972,7 @@ async def _get_route_segments_impl(
     total_duration = 0
     any_non_success = False
     persist_segment_rows: list[dict] = []
+    computed_statuses: dict[int, str] = {}  # legs recomputed this request -> final status
 
     for i in range(len(ordered) - 1):
         s = seg_inputs[i]
@@ -947,6 +1012,8 @@ async def _get_route_segments_impl(
 
         if cache_row is None:
             any_non_success = True
+            if i in google_results:
+                computed_statuses[i] = "missing"
             segments_out.append(
                 RouteSegmentResponse(
                     segment_order=i,
@@ -966,6 +1033,8 @@ async def _get_route_segments_impl(
         status = STATUS_LEGACY_TO_NEW.get(status, status)
         if status != STATUS_SUCCESS:
             any_non_success = True
+        if i in google_results:
+            computed_statuses[i] = status
         total_distance += cache_row.get("distance_meters") or 0
         total_duration += cache_row.get("duration_seconds") or 0
         segments_out.append(_segment_response(i, from_loc_id, to_loc_id, cache_row, mode))
@@ -1020,7 +1089,29 @@ async def _get_route_segments_impl(
             revision,
         )
 
-    return RouteWithSegmentsResponse(
+    leg_count = len(seg_inputs)
+    legs_computed = sum(1 for st in computed_statuses.values() if st == STATUS_SUCCESS)
+    legs_cached = len(cache_hit_rows)
+    legs_failed = leg_count - legs_computed - legs_cached
+    failed_computed = [st for st in computed_statuses.values() if st != STATUS_SUCCESS]
+    stats = _CalcStats(
+        leg_count=leg_count,
+        legs_computed=legs_computed,
+        legs_cached=legs_cached,
+        legs_failed=legs_failed,
+        google_calls=google_calls,
+        outcome=_calc_outcome(
+            quota_denied=bool(quota_denied),
+            failed=legs_failed,
+            computed=legs_computed,
+            all_no_route=bool(failed_computed)
+            and len(failed_computed) == legs_failed
+            and all(st == STATUS_NO_ROUTE for st in failed_computed),
+        ),
+        attempted=bool(google_results or quota_denied),
+    )
+
+    response = RouteWithSegmentsResponse(
         route_id=route_id,
         option_id=option_id,
         label=route.get("label"),
@@ -1032,6 +1123,7 @@ async def _get_route_segments_impl(
         segments=segments_out,
         route_status="pending" if stale else ("error" if any_non_success else "ok"),
     )
+    return response, stats
 
 
 def get_route_with_segments(supabase: Any, route_id: str) -> RouteWithSegmentsResponse | None:

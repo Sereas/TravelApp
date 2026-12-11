@@ -149,6 +149,61 @@ describe("scrubEvent", () => {
     expect(JSON.stringify(cr)).not.toContain(TOKEN);
   });
 
+  it.each([
+    [
+      "trip_progress",
+      {
+        has_dates: true,
+        trip_phase: "before",
+        place_count: 12,
+        planned_day_count: 3,
+        day_count: 5,
+        route_count: 2,
+        member_count: 2,
+      },
+    ],
+    [
+      "place_search_ended",
+      {
+        outcome: "selected",
+        result_count: 5,
+        selected_rank: 2,
+        query_count: 3,
+      },
+    ],
+    ["share_dialog_opened", { has_share_link: true, role: "owner" }],
+    ["invite_link_created", {}],
+    ["invite_link_copied", {}],
+    ["invite_link_revoked", {}],
+    ["member_removed", {}],
+    ["share_link_enabled", {}],
+    ["share_link_copied", {}],
+    ["share_link_disabled", {}],
+    ["invite_accepted", {}],
+  ])("keeps trip_id on %s and introduces nothing token-like", (event, rest) => {
+    const tripId = "11111111-1111-4111-8111-111111111111";
+    const cr = scrubEvent(
+      base({
+        event,
+        properties: {
+          trip_id: tripId,
+          ...rest,
+          $current_url: `https://x.app/trips/${tripId}`,
+        },
+      })
+    )!;
+    const props = cr.properties as Record<string, unknown>;
+    expect(props.trip_id).toBe(tripId);
+    // The scrubber leaves every other analytics prop untouched...
+    for (const [k, v] of Object.entries(rest)) expect(props[k]).toBe(v);
+    // ...and no value we send is a 32+ char token (a UUID is 36 chars with
+    // dashes but has no 32-char run of token characters).
+    for (const v of Object.values(props)) {
+      if (typeof v === "string") expect(v).not.toMatch(/[A-Za-z0-9_-]{37,}/);
+    }
+    expect(JSON.stringify(cr)).not.toContain(TOKEN);
+  });
+
   it("scrubs every URL-bearing property (design section 0.3)", () => {
     const cr = scrubEvent(
       base({

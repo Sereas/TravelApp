@@ -171,6 +171,14 @@ export function SmartLocationInput({
   const [resolveError, setResolveError] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A pending blur-close must not fire after unmount.
+  useEffect(
+    () => () => {
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    },
+    []
+  );
 
   const trimmed = value.trim();
   const isUrl = looksLikeGoogleMapsUrl(trimmed);
@@ -179,8 +187,14 @@ export function SmartLocationInput({
   // quota. Feeding an empty string to the hook short-circuits at min-chars.
   const searchQuery = !isUrl && !readOnly ? trimmed : "";
 
-  const { setQuery, suggestions, loading, consumeSession, resetSession } =
-    useAutocomplete();
+  const {
+    setQuery,
+    suggestions,
+    loading,
+    consumeSession,
+    resetSession,
+    endSearch,
+  } = useAutocomplete({ searchTelemetry: { tripId } });
 
   // Keep the hook's internal query in sync with the input value.
   useEffect(() => {
@@ -224,7 +238,8 @@ export function SmartLocationInput({
 
   const closeDropdown = useCallback(() => {
     setForceClosed(true);
-  }, []);
+    endSearch("abandoned");
+  }, [endSearch]);
 
   const handleSubmit = useCallback(() => {
     const toSubmit = value.trim();
@@ -239,6 +254,13 @@ export function SmartLocationInput({
 
   const handlePickSuggestion = useCallback(
     async (item: SuggestionItem) => {
+      // Rank among the Google results (existing trip places have none).
+      endSearch(
+        "selected",
+        item.kind === "google"
+          ? items.filter((i) => i.kind === "google").indexOf(item) + 1
+          : undefined
+      );
       // Existing trip location — scroll to it, no Google call.
       if (item.kind === "existing") {
         setForceClosed(true);
@@ -289,7 +311,15 @@ export function SmartLocationInput({
         setResolving(false);
       }
     },
-    [onPickExisting, onGoogleResolved, onSubmit, consumeSession, resetSession]
+    [
+      items,
+      endSearch,
+      onPickExisting,
+      onGoogleResolved,
+      onSubmit,
+      consumeSession,
+      resetSession,
+    ]
   );
 
   const handleKeyDown = useCallback(
@@ -359,12 +389,22 @@ export function SmartLocationInput({
           onKeyDown={handleKeyDown}
           onBlur={() => {
             // Delay close to allow mousedown-then-click on list items.
-            setTimeout(() => setForceClosed(true), 150);
+            if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+            blurTimerRef.current = setTimeout(() => {
+              blurTimerRef.current = null;
+              setForceClosed(true);
+              endSearch("abandoned");
+            }, 150);
           }}
           onFocus={() => {
             // A focused input with existing text should reopen the dropdown
             // — release the manual close flag and let the derived isOpen
-            // become true again.
+            // become true again. A pending blur-close from a quick
+            // focus bounce must not undo that.
+            if (blurTimerRef.current) {
+              clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = null;
+            }
             setForceClosed(false);
           }}
           aria-autocomplete="list"
