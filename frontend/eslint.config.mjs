@@ -27,6 +27,30 @@ const eslintConfig = defineConfig([
     },
   },
   {
+    // Toasts go through `notify` (@/lib/feedback); only these two files may
+    // import the library, so it can be swapped without touching call sites.
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: [
+      "src/lib/feedback/notify.ts",
+      "src/components/ui/toaster.tsx",
+      "src/**/*.test.{ts,tsx}",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "sonner",
+              message:
+                "Use notify from @/lib/feedback (sonner is imported only in lib/feedback/notify.ts and components/ui/toaster.tsx).",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // Playwright fixtures receive a `use` callback, which is not React's `use`.
     files: ["e2e/**"],
     rules: {

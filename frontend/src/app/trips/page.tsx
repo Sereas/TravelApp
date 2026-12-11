@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Compass, ArrowRight } from "lucide-react";
 import { api, type Trip } from "@/lib/api";
 import { track } from "@/lib/analytics";
+import { notify } from "@/lib/feedback";
 import { TripCard, CreateTripDialog } from "@/components/trips";
 import { LoadingSpinner } from "@/components/feedback/LoadingSpinner";
 import { ErrorBanner } from "@/components/feedback/ErrorBanner";
@@ -57,8 +58,9 @@ export default function TripsPage() {
       await api.trips.delete(tripId);
       track("trip_deleted");
       setTrips((prev) => prev.filter((t) => t.id !== tripId));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete trip");
+      notify.success("Trip deleted");
+    } catch {
+      notify.error("Could not delete the trip. Try again.");
     }
   }
 

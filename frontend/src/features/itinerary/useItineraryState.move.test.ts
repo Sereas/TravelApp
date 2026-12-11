@@ -11,6 +11,14 @@ import type {
   Location,
 } from "@/lib/api";
 
+const mockNotifyError = vi.fn();
+vi.mock("@/lib/feedback", () => ({
+  notify: {
+    error: (...a: unknown[]) => mockNotifyError(...a),
+    success: vi.fn(),
+  },
+}));
+
 const mockGet = vi.fn();
 const mockReorder = vi.fn();
 const mockUpdateDay = vi.fn();
@@ -36,6 +44,14 @@ vi.mock("@/lib/api", async () => {
     },
   };
 });
+
+/** The `retry` passed to the most recent `notify.error(msg, { retry })`. */
+function retryOfLastError(): () => void {
+  const calls = mockNotifyError.mock.calls;
+  const retry = calls[calls.length - 1]?.[1]?.retry;
+  expect(retry).toEqual(expect.any(Function));
+  return retry as () => void;
+}
 
 function ol(id: string, sort: number, period: string): ItineraryOptionLocation {
   return {
@@ -248,20 +264,20 @@ describe("handleMoveOptionLocation", () => {
       { id: "b", sort: 1, period: "morning" },
       { id: "c", sort: 2, period: "afternoon" },
     ]);
-    expect(result.current.itineraryActionError).toContain("boom");
-    expect(result.current.itineraryActionRetry).toEqual(expect.any(Function));
+    expect(mockNotifyError).toHaveBeenCalledTimes(1);
+    expect(mockNotifyError).toHaveBeenCalledWith("Couldn't move the place", {
+      retry: expect.any(Function),
+    });
 
     mockReorder.mockResolvedValueOnce([]);
     await act(async () => {
-      result.current.itineraryActionRetry!();
+      retryOfLastError()();
     });
     await waitFor(() => expect(mockReorder).toHaveBeenCalledTimes(2));
     expect(mockReorder).toHaveBeenLastCalledWith("trip-1", "day-1", "opt-1", {
       ol_ids: ["b", "c", "a"],
       time_periods: { a: "afternoon" },
     });
-    await waitFor(() => expect(result.current.itineraryActionError).toBeNull());
-    expect(result.current.itineraryActionRetry).toBeNull();
   });
 
   it("handleReorderOptionLocations delegates: one call, ol_ids only", async () => {
@@ -280,26 +296,24 @@ describe("handleMoveOptionLocation", () => {
   });
 });
 
-describe("itineraryActionRetry (U2)", () => {
+describe("action failures are toasts; retry only where repeating is safe (A4)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("is null when there is no error", async () => {
-    const { result } = await setup();
-    expect(result.current.itineraryActionRetry).toBeNull();
+  it("does not toast when nothing failed", async () => {
+    await setup();
+    expect(mockNotifyError).not.toHaveBeenCalled();
   });
 
-  it("selectOption failure: retry replays the same update", async () => {
+  it("selectOption failure: toast offers retry, which replays the same update", async () => {
     const { result } = await setup();
     mockUpdateDay.mockRejectedValueOnce(new Error("net"));
     act(() => result.current.selectOption("day-1", "opt-2"));
-    await waitFor(() =>
-      expect(result.current.itineraryActionRetry).toEqual(expect.any(Function))
-    );
+    await waitFor(() => expect(mockNotifyError).toHaveBeenCalled());
 
     mockUpdateDay.mockResolvedValueOnce({});
-    act(() => result.current.itineraryActionRetry!());
+    act(() => retryOfLastError()());
     await waitFor(() => expect(mockUpdateDay).toHaveBeenCalledTimes(2));
     expect(mockUpdateDay).toHaveBeenLastCalledWith("trip-1", "day-1", {
       active_option_id: "opt-2",
@@ -307,7 +321,7 @@ describe("itineraryActionRetry (U2)", () => {
     expect(result.current.itinerary!.days[0].active_option_id).toBe("opt-2");
   });
 
-  it("time-period failure: retry replays the update", async () => {
+  it("time-period failure: toast offers retry that replays the update", async () => {
     const { result } = await setup();
     mockUpdateOl.mockRejectedValueOnce(new Error("nope"));
     await act(async () => {
@@ -318,11 +332,16 @@ describe("itineraryActionRetry (U2)", () => {
         "evening"
       );
     });
-    expect(result.current.itineraryActionRetry).toEqual(expect.any(Function));
+    expect(mockNotifyError).toHaveBeenCalledWith(
+      "Couldn't change the time of day",
+      {
+        retry: expect.any(Function),
+      }
+    );
 
     mockUpdateOl.mockResolvedValueOnce({});
     await act(async () => {
-      result.current.itineraryActionRetry!();
+      retryOfLastError()();
     });
     await waitFor(() => expect(mockUpdateOl).toHaveBeenCalledTimes(2));
     expect(mockUpdateOl).toHaveBeenLastCalledWith(
@@ -334,21 +353,35 @@ describe("itineraryActionRetry (U2)", () => {
     );
   });
 
-  it("generate-days failure: retry replays generate", async () => {
+  it("generate-days failure: toast offers retry that replays generate", async () => {
     const { result } = await setup();
     mockGenerate.mockRejectedValueOnce(new Error("later"));
     await act(async () => {
       await result.current.handleGenerateDays();
     });
-    expect(result.current.itineraryActionRetry).toEqual(expect.any(Function));
+    expect(mockNotifyError).toHaveBeenCalledWith("Couldn't create days", {
+      retry: expect.any(Function),
+    });
     mockGenerate.mockResolvedValueOnce({});
     await act(async () => {
-      result.current.itineraryActionRetry!();
+      retryOfLastError()();
     });
     await waitFor(() => expect(mockGenerate).toHaveBeenCalledTimes(2));
   });
 
-  it("non-idempotent failures (add day) expose no retry", async () => {
+  it("generate-days 409 conflict: toast without retry", async () => {
+    const { result } = await setup();
+    mockGenerate.mockRejectedValueOnce(
+      Object.assign(new Error("conflict"), { status: 409 })
+    );
+    await act(async () => {
+      await result.current.handleGenerateDays();
+    });
+    expect(mockNotifyError).toHaveBeenCalledWith("This trip already has days");
+    expect(mockNotifyError.mock.calls[0]).toHaveLength(1);
+  });
+
+  it("non-idempotent failures (add day) toast with NO retry", async () => {
     const { result } = await setup();
     const { api } = await import("@/lib/api");
     const spy = vi
@@ -357,21 +390,90 @@ describe("itineraryActionRetry (U2)", () => {
     await act(async () => {
       await result.current.handleAddDay();
     });
-    expect(result.current.itineraryActionError).toBe("x");
-    expect(result.current.itineraryActionRetry).toBeNull();
+    expect(mockNotifyError).toHaveBeenCalledWith("Couldn't add a day");
+    expect(mockNotifyError.mock.calls[0]).toHaveLength(1);
     spy.mockRestore();
   });
+});
 
-  it("clearItineraryActionError clears both message and retry", async () => {
+describe("toast copy never shows server detail (A4)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("uses a fixed friendly message, not the ApiError detail", async () => {
     const { result } = await setup();
-    mockUpdateDay.mockRejectedValueOnce(new Error("net"));
-    act(() => result.current.selectOption("day-1", "opt-2"));
-    await waitFor(() =>
-      expect(result.current.itineraryActionError).toBeTruthy()
+    mockUpdateDay.mockRejectedValueOnce(
+      Object.assign(new Error('500: relation "day_options" does not exist'), {
+        status: 500,
+      })
     );
-    act(() => result.current.clearItineraryActionError());
-    expect(result.current.itineraryActionError).toBeNull();
-    expect(result.current.itineraryActionRetry).toBeNull();
+    act(() => result.current.selectOption("day-1", "opt-2"));
+    await waitFor(() => expect(mockNotifyError).toHaveBeenCalled());
+    expect(mockNotifyError.mock.calls[0][0]).toBe("Couldn't switch plan");
+    expect(JSON.stringify(mockNotifyError.mock.calls)).not.toContain(
+      "day_options"
+    );
+  });
+
+  it("never uses location/stop/option wording", async () => {
+    const { result } = await setup();
+    mockReorder.mockRejectedValueOnce(new Error("x"));
+    await act(async () => {
+      await result.current.handleMoveOptionLocation("day-1", "opt-1", "a", {
+        toPeriod: "afternoon",
+        beforeOlId: "end",
+      });
+    });
+    expect(mockNotifyError.mock.calls[0][0]).not.toMatch(
+      /location|stop|option/i
+    );
+  });
+});
+
+describe("reorder retry goes through the order queue (A4)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("a retry waits for an in-flight order commit instead of overlapping it", async () => {
+    const { result } = await setup();
+    mockReorder.mockRejectedValueOnce(new Error("boom"));
+    await act(async () => {
+      await result.current.handleMoveOptionLocation("day-1", "opt-1", "a", {
+        toPeriod: "afternoon",
+        beforeOlId: "end",
+      });
+    });
+    const retry = retryOfLastError();
+
+    // A new move is in flight (its server call has not resolved yet)...
+    let release!: () => void;
+    mockReorder.mockImplementationOnce(
+      () => new Promise((r) => (release = () => r([])))
+    );
+    let inFlight!: Promise<boolean>;
+    act(() => {
+      inFlight = result.current.handleMoveOptionLocation(
+        "day-1",
+        "opt-1",
+        "b",
+        { toPeriod: "afternoon", beforeOlId: "end" }
+      );
+    });
+    await waitFor(() => expect(mockReorder).toHaveBeenCalledTimes(2));
+
+    // ...so pressing "Try again" must not hit the server until it settles.
+    mockReorder.mockResolvedValueOnce([]);
+    act(() => retry());
+    await new Promise((r) => setTimeout(r, 30));
+    expect(mockReorder).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      release();
+      await inFlight;
+    });
+    await waitFor(() => expect(mockReorder).toHaveBeenCalledTimes(3));
   });
 });
 
@@ -380,7 +482,7 @@ describe("handleScheduleLocationToDay failure (U2)", () => {
     vi.clearAllMocks();
   });
 
-  it("reports to itineraryActionError, which the follow-up refetch does not clear", async () => {
+  it("reports a toast (no retry) and the follow-up refetch does not hide it", async () => {
     const location = {
       id: "loc-new",
       name: "New",
@@ -408,7 +510,10 @@ describe("handleScheduleLocationToDay failure (U2)", () => {
     });
 
     await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
-    expect(result.current.itineraryActionError).toBe("schedule failed");
+    expect(mockNotifyError).toHaveBeenCalledWith(
+      "Couldn't add the place to the day"
+    );
+    expect(mockNotifyError.mock.calls[0]).toHaveLength(1);
     expect(result.current.itineraryError).toBeNull();
   });
 });

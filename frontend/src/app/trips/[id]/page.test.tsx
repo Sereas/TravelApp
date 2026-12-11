@@ -10,6 +10,14 @@ import {
 import userEvent from "@testing-library/user-event";
 import TripDetailPage from "./page";
 
+const mockNotifyError = vi.fn();
+vi.mock("@/lib/feedback", () => ({
+  notify: {
+    error: (...a: unknown[]) => mockNotifyError(...a),
+    success: vi.fn(),
+  },
+}));
+
 // Mock SidebarLocationMap so we can drive the new onPinClick flow without
 // pulling in the real MapLibre pipeline. The mock renders one test button
 // per location only when `onPinClick` is provided — that corresponds to the
@@ -716,7 +724,7 @@ describe("TripDetailPage", () => {
 
   // --- Slice 13: Itinerary tab (read-only) ---
 
-  it("shows all four tabs", async () => {
+  it("shows only the Places and Itinerary tabs", async () => {
     mockGetTrip.mockResolvedValue(sampleTrip);
     mockListLocations.mockResolvedValue([]);
     render(<TripDetailPage />);
@@ -724,32 +732,9 @@ describe("TripDetailPage", () => {
     await screen.findByText("Paris Summer");
     expect(screen.getByRole("tab", { name: /places/i })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /itinerary/i })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /budget/i })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /documents/i })).toBeInTheDocument();
-  });
-
-  it("shows Budget tab as disabled", async () => {
-    mockGetTrip.mockResolvedValue(sampleTrip);
-    mockListLocations.mockResolvedValue([]);
-    render(<TripDetailPage />);
-
-    await screen.findByText("Paris Summer");
-    const budgetTab = screen.getByRole("tab", { name: /budget/i });
-    // Radix disables the trigger natively (`disabled` + `data-disabled`).
-    expect(budgetTab).toBeDisabled();
-    expect(budgetTab).toHaveAttribute("data-disabled");
-  });
-
-  it("shows Documents tab as disabled", async () => {
-    mockGetTrip.mockResolvedValue(sampleTrip);
-    mockListLocations.mockResolvedValue([]);
-    render(<TripDetailPage />);
-
-    await screen.findByText("Paris Summer");
-    const documentsTab = screen.getByRole("tab", { name: /documents/i });
-    // Radix disables the trigger natively (`disabled` + `data-disabled`).
-    expect(documentsTab).toBeDisabled();
-    expect(documentsTab).toHaveAttribute("data-disabled");
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.queryByRole("tab", { name: /budget/i })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /documents/i })).toBeNull();
   });
 
   it("does NOT show Trip Summary card on the Locations tab", async () => {
@@ -1138,7 +1123,7 @@ describe("TripDetailPage", () => {
     expect(await screen.findByText("Tue, Jun 2")).toBeInTheDocument();
   });
 
-  it("shows error message when generate days returns 409", async () => {
+  it("toasts (without Try again) when generate days returns 409", async () => {
     mockGetTrip.mockResolvedValue(sampleTrip);
     mockListLocations.mockResolvedValue([]);
     mockGetItinerary.mockResolvedValue({ days: [] });
@@ -1155,12 +1140,13 @@ describe("TripDetailPage", () => {
       screen.getByRole("button", { name: /generate days from dates/i })
     );
 
-    expect(
-      await screen.findByText(/trip already has days. cannot generate/i)
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockNotifyError).toHaveBeenCalledWith("This trip already has days")
+    );
+    expect(mockNotifyError.mock.calls[0]).toHaveLength(1);
   });
 
-  it("shows error message when add day fails", async () => {
+  it("toasts (without Try again) when add day fails", async () => {
     mockGetTrip.mockResolvedValue({
       ...sampleTrip,
       start_date: null,
@@ -1175,7 +1161,9 @@ describe("TripDetailPage", () => {
     await userEvent.click(screen.getByRole("tab", { name: /itinerary/i }));
     await userEvent.click(screen.getByRole("button", { name: /add day/i }));
 
-    expect(await screen.findByText("Network error")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockNotifyError).toHaveBeenCalledWith("Couldn't add a day")
+    );
   });
 
   it("shows Generate missing days button when trip has dates and not all dates covered", async () => {

@@ -27,6 +27,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { keepOpenForToasts } from "@/lib/feedback/toast-guard";
 
 const Sheet = DialogPrimitive.Root;
 
@@ -72,45 +73,61 @@ interface SheetContentProps extends React.ComponentPropsWithoutRef<
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   SheetContentProps
->(({ className, children, keepMounted, scrollLocked, ...props }, ref) => (
-  <SheetPortal forceMount={keepMounted ? true : undefined}>
-    <SheetOverlay forceMount={keepMounted ? true : undefined} />
-    <DialogPrimitive.Content
-      ref={ref}
-      forceMount={keepMounted ? true : undefined}
-      className={cn(
-        // Bottom-anchored, full-width, rounded-top sheet.
-        // - `fixed bottom-0 left-0 right-0 w-full max-w-full` — pin to
-        //   the viewport bottom, edge to edge.
-        // - `max-h-[90dvh]` — cap at 90% of the dynamic viewport height.
-        //   `dvh` correctly shrinks when the iOS Safari URL bar appears.
-        // - `rounded-t-2xl` — top corners only (not bottom).
-        // - `pb-safe-b` — absorb the home-indicator safe-area by default.
-        //   Every sheet consumer is automatically safe-area correct.
-        // - `data-[state=*]` — slide-from-bottom animations via Radix.
-        "fixed bottom-0 left-0 right-0 z-50 flex w-full max-w-full flex-col gap-2 border-t border-border bg-card pb-safe-b shadow-xl duration-200 max-h-[90dvh] rounded-t-2xl ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
-        keepMounted && "data-[state=closed]:hidden",
-        scrollLocked && "touch-none overflow-hidden",
-        !scrollLocked && "overflow-y-auto",
-        className
-      )}
-      {...props}
-    >
-      {/* Grab handle pill — visual affordance that this is a bottom sheet
-       *  that can be dismissed. Non-interactive; dismiss via the X or
-       *  overlay tap. Swipe-to-dismiss is not implemented in v1. */}
-      <div
-        aria-hidden="true"
-        className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-border"
-      />
-      {children}
-      <DialogPrimitive.Close className="absolute right-4 top-4 cursor-pointer rounded-full p-1 text-muted-foreground transition-colors duration-150 hover:bg-brand-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2 disabled:pointer-events-none">
-        <X className="h-4 w-4" />
-        <span className="sr-only">Close</span>
-      </DialogPrimitive.Close>
-    </DialogPrimitive.Content>
-  </SheetPortal>
-));
+>(
+  (
+    {
+      className,
+      children,
+      keepMounted,
+      scrollLocked,
+      onInteractOutside,
+      ...props
+    },
+    ref
+  ) => (
+    <SheetPortal forceMount={keepMounted ? true : undefined}>
+      <SheetOverlay forceMount={keepMounted ? true : undefined} />
+      <DialogPrimitive.Content
+        ref={ref}
+        forceMount={keepMounted ? true : undefined}
+        className={cn(
+          // Bottom-anchored, full-width, rounded-top sheet.
+          // - `fixed bottom-0 left-0 right-0 w-full max-w-full` — pin to
+          //   the viewport bottom, edge to edge.
+          // - `max-h-[90dvh]` — cap at 90% of the dynamic viewport height.
+          //   `dvh` correctly shrinks when the iOS Safari URL bar appears.
+          // - `rounded-t-2xl` — top corners only (not bottom).
+          // - `pb-safe-b` — absorb the home-indicator safe-area by default.
+          //   Every sheet consumer is automatically safe-area correct.
+          // - `data-[state=*]` — slide-from-bottom animations via Radix.
+          "fixed bottom-0 left-0 right-0 z-50 flex w-full max-w-full flex-col gap-2 border-t border-border bg-card pb-safe-b shadow-xl duration-200 max-h-[90dvh] rounded-t-2xl ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
+          keepMounted && "data-[state=closed]:hidden",
+          scrollLocked && "touch-none overflow-hidden",
+          !scrollLocked && "overflow-y-auto",
+          className
+        )}
+        onInteractOutside={(event) => {
+          keepOpenForToasts(event);
+          onInteractOutside?.(event);
+        }}
+        {...props}
+      >
+        {/* Grab handle pill — visual affordance that this is a bottom sheet
+         *  that can be dismissed. Non-interactive; dismiss via the X or
+         *  overlay tap. Swipe-to-dismiss is not implemented in v1. */}
+        <div
+          aria-hidden="true"
+          className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-border"
+        />
+        {children}
+        <DialogPrimitive.Close className="absolute right-4 top-4 cursor-pointer rounded-full p-1 text-muted-foreground transition-colors duration-150 hover:bg-brand-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2 disabled:pointer-events-none">
+          <X className="h-4 w-4" />
+          <span className="sr-only">Close</span>
+        </DialogPrimitive.Close>
+      </DialogPrimitive.Content>
+    </SheetPortal>
+  )
+);
 SheetContent.displayName = "SheetContent";
 
 const SheetHeader = ({

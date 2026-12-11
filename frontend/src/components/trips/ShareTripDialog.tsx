@@ -284,7 +284,8 @@ export function ShareTripDialog({
                         }
                         title="Remove member?"
                         description={`${member.email || "This member"} will lose access to this trip. Removing a member also turns off the current invite link. Create a new one to invite others.`}
-                        confirmLabel="Remove"
+                        confirmLabel="Remove member"
+                        pendingLabel="Removing…"
                         variant="destructive"
                         onConfirm={() => handleRemoveMember(member.id)}
                       />
@@ -375,7 +376,8 @@ export function ShareTripDialog({
                         }
                         title="Revoke invite link?"
                         description="This link will stop working. You can create a new one afterward."
-                        confirmLabel="Revoke"
+                        confirmLabel="Revoke invite link"
+                        pendingLabel="Revoking…"
                         variant="destructive"
                         onConfirm={handleRevokeLink}
                       />
@@ -482,9 +484,10 @@ export function ShareTripDialog({
                             Disable
                           </button>
                         }
-                        title="Disable public link?"
+                        title="Turn off view-only link?"
                         description="Anyone with this link will lose access. You can re-enable it later."
-                        confirmLabel="Disable"
+                        confirmLabel="Turn off view-only link"
+                        pendingLabel="Turning off…"
                         variant="destructive"
                         onConfirm={handleRevokeShare}
                       />

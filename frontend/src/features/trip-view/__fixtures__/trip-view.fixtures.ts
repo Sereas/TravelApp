@@ -200,7 +200,6 @@ export function makeReadOnlyItineraryState(
     itinerary,
     itineraryLoading: false,
     itineraryError: null,
-    itineraryActionError: null,
     addDayLoading: false,
     generateDaysLoading: false,
     createOptionLoading: null,
@@ -212,7 +211,6 @@ export function makeReadOnlyItineraryState(
       label: d.date ?? `Day ${i + 1}`,
     })),
     fetchItinerary: noopAsync,
-    clearItineraryActionError: noop,
     selectOption: noop,
     getSelectedOption: (day: ItineraryDay): ItineraryOption | undefined =>
       day.options[0],

@@ -129,10 +129,9 @@ describe("ShareTripDialog analytics — invites and members", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Revoke" })
     );
-    const confirm = (
-      await screen.findAllByRole("button", { name: "Revoke" })
-    ).at(-1)!;
-    await userEvent.click(confirm);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Revoke invite link" })
+    );
     await waitFor(() =>
       expect(track).toHaveBeenCalledWith("invite_link_revoked", {
         trip_id: "t1",
@@ -154,7 +153,7 @@ describe("ShareTripDialog analytics — invites and members", () => {
     setup();
     await click("Remove ed@example.test");
     await userEvent.click(
-      await screen.findByRole("button", { name: "Remove" })
+      await screen.findByRole("button", { name: "Remove member" })
     );
     await waitFor(() =>
       expect(track).toHaveBeenCalledWith("member_removed", { trip_id: "t1" })
@@ -167,7 +166,7 @@ describe("ShareTripDialog analytics — invites and members", () => {
     setup();
     await click("Remove ed@example.test");
     await userEvent.click(
-      await screen.findByRole("button", { name: "Remove" })
+      await screen.findByRole("button", { name: "Remove member" })
     );
     await screen.findByText(/failed to remove member/i);
     expect(eventsExceptOpen()).toEqual([]);
@@ -203,10 +202,9 @@ describe("ShareTripDialog analytics — public link", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Disable" })
     );
-    const confirm = (
-      await screen.findAllByRole("button", { name: "Disable" })
-    ).at(-1)!;
-    await userEvent.click(confirm);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Turn off view-only link" })
+    );
     await waitFor(() =>
       expect(track).toHaveBeenCalledWith("share_link_disabled", {
         trip_id: "t1",

@@ -253,36 +253,26 @@ describe("ItineraryTab — places still loading", () => {
   });
 });
 
-describe("ItineraryTab — action error banner (U2)", () => {
-  function withError(extra: Record<string, unknown>) {
-    return {
+describe("ItineraryTab — load error banner only (A4)", () => {
+  it("shows the load-failure banner with a retry that refetches", async () => {
+    const fetchItinerary = vi.fn();
+    const state = {
       ...makeReadOnlyItineraryState(sampleItinerary),
-      itineraryActionError: "Couldn't save the order",
-      clearItineraryActionError: vi.fn(),
-      ...extra,
+      itineraryError: "Failed to load itinerary",
+      fetchItinerary,
     };
-  }
-
-  it("offers only Dismiss (which clears) when the failed action has no replay", async () => {
-    const state = withError({ itineraryActionRetry: null });
     renderItineraryTab({ itineraryState: state });
-    expect(screen.getByText("Couldn't save the order")).toBeInTheDocument();
+    expect(screen.getByText("Failed to load itinerary")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
+    expect(fetchItinerary).toHaveBeenCalledOnce();
+  });
+
+  it("renders no error banner when nothing failed to load (action failures are toasts)", () => {
+    renderItineraryTab({});
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /try again/i })
     ).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(state.clearItineraryActionError).toHaveBeenCalledOnce();
-  });
-
-  it("'Try again' replays the action (it does not just clear the message)", async () => {
-    const retry = vi.fn();
-    const state = withError({ itineraryActionRetry: retry });
-    renderItineraryTab({ itineraryState: state });
-    await userEvent.click(screen.getByRole("button", { name: /try again/i }));
-    expect(retry).toHaveBeenCalledOnce();
-    expect(state.clearItineraryActionError).not.toHaveBeenCalled();
-    // Dismiss is still available alongside it
-    expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
   });
 });
 

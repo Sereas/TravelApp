@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { PageShell } from "@/components/layout";
+import { Toaster } from "@/components/ui/toaster";
 import { AnalyticsIdentity, RouteRenderTracker } from "@/components/analytics";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
@@ -41,6 +42,7 @@ export default function RootLayout({
         <AnalyticsIdentity />
         <RouteRenderTracker />
         <PageShell>{children}</PageShell>
+        <Toaster />
       </body>
     </html>
   );

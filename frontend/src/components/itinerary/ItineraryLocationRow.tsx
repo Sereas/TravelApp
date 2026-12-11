@@ -1069,6 +1069,7 @@ export function ItineraryLocationRow({
                   title={`Remove ${optionLocation.location.name} from this day?`}
                   description={describeRouteImpact(routeInfos)}
                   confirmLabel="Remove"
+                  pendingLabel="Removing…"
                   variant="destructive"
                   onConfirm={() =>
                     onRemoveLocation(dayId, currentOptionId, optionLocation.id)

@@ -29,13 +29,6 @@ export interface ReadOnlyItineraryState {
   itinerary: ItineraryResponse | null;
   itineraryLoading: boolean;
   itineraryError: string | null;
-  itineraryActionError: string | null;
-  /**
-   * Replays the failed action. Non-null ONLY for idempotent actions (select
-   * option, reorder/move, set time period, generate days); null/absent means
-   * the UI may offer "Dismiss" but must not offer "Try again".
-   */
-  itineraryActionRetry?: (() => void) | null;
   addDayLoading: boolean;
   generateDaysLoading: boolean;
   createOptionLoading: string | null;
@@ -44,7 +37,6 @@ export interface ReadOnlyItineraryState {
   itineraryLocationMap: Map<string, string[]>;
   availableDays: { id: string; label: string }[];
   fetchItinerary: () => Promise<void>;
-  clearItineraryActionError: () => void;
   selectOption: (dayId: string, optionId: string) => void;
   getSelectedOption: (day: ItineraryDay) => ItineraryOption | undefined;
 }
@@ -159,7 +151,6 @@ export interface ItineraryMutations {
  */
 export interface FullItineraryState
   extends ReadOnlyItineraryState, ItineraryMutations {
-  itineraryActionRetry: (() => void) | null;
   handleMoveOptionLocation: NonNullable<
     ItineraryMutations["handleMoveOptionLocation"]
   >;

@@ -15,6 +15,10 @@ vi.mock("@/lib/api", () => ({
     },
   },
 }));
+const notifyError = vi.fn();
+vi.mock("@/lib/feedback", () => ({
+  notify: { success: vi.fn(), error: (...a: unknown[]) => notifyError(...a) },
+}));
 const track = vi.fn();
 vi.mock("@/lib/analytics", () => ({ track: (...a: unknown[]) => track(...a) }));
 
@@ -44,7 +48,7 @@ describe("TripsPage analytics", () => {
   it("does not track when deletion fails", async () => {
     mockDelete.mockRejectedValue(new Error("nope"));
     await clickDelete();
-    await screen.findByText("nope");
+    await waitFor(() => expect(notifyError).toHaveBeenCalled());
     expect(track).not.toHaveBeenCalled();
   });
 });

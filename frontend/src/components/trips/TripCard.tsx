@@ -92,6 +92,7 @@ export function TripCard({
               title="Delete trip?"
               description={`This will permanently delete "${name}" and all its locations. This action cannot be undone.`}
               confirmLabel="Delete trip"
+              pendingLabel="Deleting trip…"
               variant="destructive"
               onConfirm={() => onDelete(id)}
             />

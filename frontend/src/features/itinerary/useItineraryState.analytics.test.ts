@@ -41,6 +41,14 @@ vi.mock("@/lib/api", async () => {
   };
 });
 
+const mockNotifyError = vi.fn();
+vi.mock("@/lib/feedback", () => ({
+  notify: {
+    error: (...a: unknown[]) => mockNotifyError(...a),
+    success: vi.fn(),
+  },
+}));
+
 const track = vi.fn();
 vi.mock("@/lib/analytics", () => ({ track: (...a: unknown[]) => track(...a) }));
 
@@ -135,9 +143,7 @@ describe("useItineraryState analytics", () => {
     const { result } = await setup();
     act(() => result.current.selectOption("day-1", "opt-alt"));
     await waitFor(() => expect(it_.updateDay).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(result.current.itineraryActionError).toBeTruthy()
-    );
+    await waitFor(() => expect(mockNotifyError).toHaveBeenCalled());
     expect(track).not.toHaveBeenCalled();
   });
 

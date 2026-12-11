@@ -18,6 +18,14 @@ import type { ItineraryDay, ItineraryResponse, Location } from "@/lib/api";
 // Mock the `api` module. Each test seeds the mock's return values.
 // ---------------------------------------------------------------------------
 
+const mockNotifyError = vi.fn();
+vi.mock("@/lib/feedback", () => ({
+  notify: {
+    error: (...a: unknown[]) => mockNotifyError(...a),
+    success: vi.fn(),
+  },
+}));
+
 const mockGet = vi.fn();
 const mockUpdateDay = vi.fn();
 
@@ -192,6 +200,11 @@ describe("useItineraryState — active_option_id flow", () => {
     await waitFor(() =>
       expect(result.current.itinerary!.days[0].active_option_id).toBeNull()
     );
-    expect(result.current.itineraryActionError).toContain("network down");
+    expect(mockNotifyError).toHaveBeenCalledWith("Couldn't switch plan", {
+      retry: expect.any(Function),
+    });
+    expect(JSON.stringify(mockNotifyError.mock.calls)).not.toContain(
+      "network down"
+    );
   });
 });

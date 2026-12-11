@@ -974,6 +974,7 @@ export default function TripDetailPage() {
             title="Delete location?"
             description={`"${loc.name}" will be permanently removed from this trip.`}
             confirmLabel="Delete"
+            pendingLabel="Deleting…"
             variant="destructive"
             onConfirm={() => handleDeleteLocation(loc.id)}
           />

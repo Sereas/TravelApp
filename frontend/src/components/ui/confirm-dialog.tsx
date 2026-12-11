@@ -16,7 +16,10 @@ interface ConfirmDialogProps {
   trigger: React.ReactNode;
   title: string;
   description: string;
-  confirmLabel?: string;
+  /** Verb and object of the action: "Delete trip", "Remove member". Required: no generic "Confirm". */
+  confirmLabel: string;
+  /** Shown on the confirm button while `onConfirm` runs: "Deleting trip…". */
+  pendingLabel?: string;
   cancelLabel?: string;
   variant?: "destructive" | "default";
   onConfirm: () => Promise<void> | void;
@@ -26,7 +29,8 @@ export function ConfirmDialog({
   trigger,
   title,
   description,
-  confirmLabel = "Confirm",
+  confirmLabel,
+  pendingLabel = "Working…",
   cancelLabel = "Cancel",
   variant = "default",
   onConfirm,
@@ -69,7 +73,7 @@ export function ConfirmDialog({
             onClick={handleConfirm}
             disabled={loading}
           >
-            {loading ? "Deleting…" : confirmLabel}
+            {loading ? pendingLabel : confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -91,6 +91,14 @@
     --scrim: 0 0% 0%;
     --scrim-foreground: 0 0% 100%;
 
+    /* Toast surface (ToastCard): inverted snackbar so a toast reads as separate
+       from the page and from dialogs. Contrast on --toast: text 14:1, action
+       8.2:1, destructive icon 6:1. */
+    --toast: 20 12% 14%;
+    --toast-foreground: 30 20% 95%;
+    --toast-action: 124 25% 70%;
+    --toast-destructive: 6 85% 70%;
+
     /* Colour of every drop shadow (not prefixed shadow-, which would make it a
        box-shadow class). Use with an alpha: hsl(var(--shade) / 0.1). */
     --shade: 0 0% 0%;
@@ -326,6 +334,13 @@
     --booking-pending-bg: 36 30% 14%;
     --booking-pending-text: 36 40% 65%;
     --booking-pending-border: 36 25% 22%;
+
+    /* Toast surface (ToastCard), inverted again: light snackbar on the dark
+       page. Contrast on --toast: text 13:1, action 7.9:1, destructive icon 5.5:1. */
+    --toast: 30 20% 92%;
+    --toast-foreground: 20 12% 14%;
+    --toast-action: 124 20% 25%;
+    --toast-destructive: 6 72% 40%;
   }
 }
 
@@ -694,4 +709,22 @@
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Sonner toasts (ToastCard). Sonner injects its own transition (400 ms) and a
+   system-font stack; the card sets font-sans itself. Retime the enter/exit and
+   reflow transition to 200 ms with a strong ease-out (DESIGN.md, Standard
+   Durations). */
+[data-sonner-toaster] [data-sonner-toast] {
+  transition-duration: 200ms;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* Sonner's <li> is focusable (alt+T, Tab). `unstyled` removes its focus
+   styling, so give it the app ring. */
+[data-sonner-toaster] [data-sonner-toast]:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+  border-radius: var(--radius);
+  box-shadow: none;
 }

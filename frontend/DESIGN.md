@@ -326,19 +326,20 @@ Never write `text-[Npx]`: if a size is missing, add a `--text-*` token. General 
 
 ### shadcn/ui Primitives (`src/components/ui/`)
 
-| Component        | Customizations                                                                                     |
-| ---------------- | -------------------------------------------------------------------------------------------------- |
-| `button`         | CVA variants: default, destructive, outline, secondary, ghost, link. Sizes: default, sm, lg, icon. |
-| `card`           | CardHeader, CardContent subcomponents.                                                             |
-| `dialog`         | Safe-area aware, `100dvh` dynamic viewport, animated overlay/content.                              |
-| `sheet`          | Bottom-sheet drawer with `keepMounted` (for MapLibre), `scrollLocked` for gesture children.        |
-| `popover`        | Responsive width `w-[min(18rem,calc(100vw-2rem))]`.                                                |
-| `input`          | Ring states, responsive text sizing.                                                               |
-| `label`          | Radix label wrapper.                                                                               |
-| `confirm-dialog` | Preset confirmation variant of dialog.                                                             |
-| `date-picker`    | Calendar-based date selection.                                                                     |
-| `calendar`       | Calendar grid component.                                                                           |
-| `progress`       | Linear bar with brand color, 500ms ease-out fill animation.                                        |
+| Component        | Customizations                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `button`         | CVA variants: default, destructive, outline, secondary, ghost, link. Sizes: default, sm, lg, icon.                        |
+| `card`           | CardHeader, CardContent subcomponents.                                                                                    |
+| `dialog`         | Safe-area aware, `100dvh` dynamic viewport, animated overlay/content.                                                     |
+| `sheet`          | Bottom-sheet drawer with `keepMounted` (for MapLibre), `scrollLocked` for gesture children.                               |
+| `popover`        | Responsive width `w-[min(18rem,calc(100vw-2rem))]`.                                                                       |
+| `input`          | Ring states, responsive text sizing.                                                                                      |
+| `label`          | Radix label wrapper.                                                                                                      |
+| `confirm-dialog` | Preset confirmation variant of dialog. `confirmLabel` (verb + object) is required; `pendingLabel` shows while it runs.    |
+| `toaster`        | Toast region (`<Toaster />` in the root layout) and `ToastCard`. Show toasts only through `notify` from `@/lib/feedback`. |
+| `date-picker`    | Calendar-based date selection.                                                                                            |
+| `calendar`       | Calendar grid component.                                                                                                  |
+| `progress`       | Linear bar with brand color, 500ms ease-out fill animation.                                                               |
 
 ### Custom Visual Classes (defined in `globals.css`)
 
@@ -377,6 +378,31 @@ Never write `text-[Npx]`: if a size is missing, add a `--text-*` token. General 
 | Map, scrollable list, multi-step form | `Sheet`                    | Bottom drawer. Supports gestures, scroll locking. |
 | Detail panel with map child           | `Sheet` with `keepMounted` | MapLibre GL instances must not unmount.           |
 
+### Confirmation policy
+
+Ask for confirmation only when the action cannot be undone from the app or changes other people's access (delete trip, remove member, revoke invite, disable view-only link, date changes that delete days), and label the confirm button with the verb and object ("Delete trip", "Remove member"); every other change saves immediately and, if it removes something, offers Undo in a toast for 10 seconds.
+
+Two confirms predate this policy and go away when Undo ships: delete place and remove stop from a day.
+
+### Feedback: toasts
+
+Call `notify` from `@/lib/feedback`. Never import `sonner` anywhere else (ESLint blocks it; only `lib/feedback/notify.ts` and `components/ui/toaster.tsx` may).
+
+| Call                            | Use for                                                                                                                      | Stays |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----- |
+| `notify.success(msg)`           | A save the screen does not already show ("Trip deleted")                                                                     | 4 s   |
+| `notify.error(msg, { retry? })` | An action failed and was rolled back. `retry` only if repeating is safe (select option, reorder, time period, generate days) | 10 s  |
+| `notify.undo({ ... })`          | A removal that can be reversed (used by the undo work)                                                                       | 10 s  |
+
+- Do not toast what the screen already shows (an added row, a toggled switch). Do not toast load failures: those use `ErrorBanner` with Try again.
+- The timer pauses while the toast is hovered or has focus. Escape or the X closes it. Messages are one short sentence, in the words the screen uses (Places, Plan, View-only link, Invite link).
+- Toast text can contain place names, so the region carries `ph-mask` and `ph-no-capture`. Keep them when changing `Toaster`.
+- Colours come from the `toast`, `toast-foreground`, `toast-action` and `toast-destructive` tokens: an inverted surface so a toast never looks like page content.
+- Layering: Sonner's region sits above dialogs (`z-50`), sheets and MapLibre popups (`z-index: 20`). `Dialog` and `Sheet` ignore clicks inside the toast region (`keepOpenForToasts`), so pressing Undo or Try again never closes the modal under it. The region stays readable to screen readers while a modal is open (it is a live region, which Radix's `hideOthers` skips).
+- Position: bottom centre, above the safe-area inset, at most three toasts, shown expanded (no collapsed stack, which can show text from the toasts behind).
+- The card sets `font-sans` itself, because Sonner's injected CSS uses the system font. Sonner's focusable list item gets the app focus ring (`globals.css`), and the timer pauses on hover or focus of either the card or that item.
+- Error toasts are `role="alert"`; success and Undo toasts are `role="status"`. Error copy is a fixed, friendly sentence per action ("Couldn't switch plan"), never the server's message.
+
 ---
 
 ## Animation Conventions
@@ -396,13 +422,14 @@ Before adding any animation, answer: **how often will the user see this?**
 
 ### Standard Durations (established in codebase)
 
-| Element                   | Duration | Easing                       | Example                                      |
-| ------------------------- | -------- | ---------------------------- | -------------------------------------------- |
-| Hover/focus color changes | `150ms`  | `ease` / `transition-colors` | Button hover, link underline.                |
-| Page entrance             | `250ms`  | `ease-out`                   | `animate-page-flip` (4px translateY + fade). |
-| Progress bar fill         | `500ms`  | `ease-out`                   | Route calculation progress.                  |
-| Location highlight pulse  | `2s`     | `ease-out`                   | Map pin → card highlight.                    |
-| Shimmer loading           | `1.5s`   | `ease-in-out infinite`       | Skeleton placeholders.                       |
+| Element                     | Duration | Easing                                             | Example                                                                                               |
+| --------------------------- | -------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Hover/focus color changes   | `150ms`  | `ease` / `transition-colors`                       | Button hover, link underline.                                                                         |
+| Page entrance               | `250ms`  | `ease-out`                                         | `animate-page-flip` (4px translateY + fade).                                                          |
+| Progress bar fill           | `500ms`  | `ease-out`                                         | Route calculation progress.                                                                           |
+| Location highlight pulse    | `2s`     | `ease-out`                                         | Map pin → card highlight.                                                                             |
+| Shimmer loading             | `1.5s`   | `ease-in-out infinite`                             | Skeleton placeholders.                                                                                |
+| Toast enter/exit and reflow | `200ms`  | `cubic-bezier(0.23, 1, 0.32, 1)` (strong ease-out) | Sonner's own 400 ms transition is overridden in `globals.css`; the card adds no animation of its own. |
 
 ### Rules
 
@@ -457,7 +484,7 @@ Must have `aria-label`. Use `lucide-react` icons exclusively — no emojis as UI
 ### Don't
 
 - Don't show the same icon twice (e.g., category icon circle + category badge icon in the same row).
-- Don't use `z-index` without checking the existing scale. Current usage: MapLibre popups at `z-index: 20`.
+- Don't use `z-index` without checking the existing scale. Current usage: MapLibre popups at `z-index: 20`, dialogs/sheets at `z-50`, the toast region above both (Sonner's own z-index).
 - Don't animate keyboard-triggered actions.
 - Don't type a colour, font size, radius or shadow value anywhere but `globals.css` `:root`. No palette classes (`bg-slate-100`, `text-white`), no arbitrary values (`text-[11px]`, `bg-[#fff]`). ESLint fails CI (`frontend-lint`) on them; run `npm run lint` before pushing.
 - Don't add a token when an existing one fits. A new one goes in `globals.css` with a comment saying where it is used.

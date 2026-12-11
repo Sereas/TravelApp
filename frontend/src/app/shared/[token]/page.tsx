@@ -168,7 +168,6 @@ function useSharedItineraryReadState(
     itinerary,
     itineraryLoading: false,
     itineraryError: null,
-    itineraryActionError: null,
     addDayLoading: false,
     generateDaysLoading: false,
     createOptionLoading: null,
@@ -177,7 +176,6 @@ function useSharedItineraryReadState(
     itineraryLocationMap,
     availableDays,
     fetchItinerary: async () => {},
-    clearItineraryActionError: () => {},
     selectOption,
     getSelectedOption: getSelectedOptionCallback,
   };

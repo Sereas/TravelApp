@@ -405,8 +405,6 @@ export function ItineraryTab({
     itinerary,
     itineraryLoading,
     itineraryError,
-    itineraryActionError,
-    itineraryActionRetry,
     addDayLoading,
     generateDaysLoading,
     createOptionLoading,
@@ -414,7 +412,6 @@ export function ItineraryTab({
     routeMetricsError,
     availableDays,
     fetchItinerary,
-    clearItineraryActionError,
     selectOption,
     getSelectedOption,
   } = itineraryState;
@@ -483,15 +480,6 @@ export function ItineraryTab({
       )}
       {itineraryError && !itineraryLoading && (
         <ErrorBanner message={itineraryError} onRetry={fetchItinerary} />
-      )}
-      {itineraryActionError && !itineraryLoading && (
-        <ErrorBanner
-          message={itineraryActionError}
-          // "Try again" only when the state can genuinely replay the failed
-          // action; otherwise the honest label is "Dismiss".
-          onRetry={itineraryActionRetry ?? undefined}
-          onDismiss={clearItineraryActionError}
-        />
       )}
       {!itineraryLoading && !itineraryError && itinerary?.days.length === 0 && (
         <EmptyState

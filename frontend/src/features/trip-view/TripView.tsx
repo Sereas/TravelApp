@@ -23,7 +23,7 @@
  */
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
-import { Compass, DollarSign, FileText, MapPin } from "lucide-react";
+import { Compass, MapPin } from "lucide-react";
 
 import type { Location, Trip, ImageCropData } from "@/lib/api";
 import type {
@@ -194,9 +194,9 @@ export function TripView({
   );
 
   // ---- local state (presentation only) -----------------------------------
-  const [activeTab, setActiveTab] = useState<
-    "locations" | "itinerary" | "budget" | "documents"
-  >("locations");
+  const [activeTab, setActiveTab] = useState<"locations" | "itinerary">(
+    "locations"
+  );
   const lastTrackedTabRef = useRef<string>("locations");
 
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
@@ -421,38 +421,18 @@ export function TripView({
               [
                 { key: "locations", label: "Places", icon: MapPin },
                 { key: "itinerary", label: "Itinerary", icon: Compass },
-                {
-                  key: "budget",
-                  label: "Budget",
-                  icon: DollarSign,
-                  disabled: true,
-                },
-                {
-                  key: "documents",
-                  label: "Documents",
-                  icon: FileText,
-                  disabled: true,
-                },
               ] as const
-            ).map(({ key, label, icon: Icon, ...rest }) => {
-              const disabled = "disabled" in rest && rest.disabled;
-              return (
-                <TabsTrigger key={key} value={key} disabled={disabled}>
-                  <Icon size={15} />
-                  {label}
-                  {disabled && (
-                    <span className="text-3xs font-normal text-muted-foreground/40">
-                      Soon
-                    </span>
-                  )}
-                  {key === "locations" && locations.length > 0 && (
-                    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-3xs font-bold text-muted-foreground">
-                      {locations.length}
-                    </span>
-                  )}
-                </TabsTrigger>
-              );
-            })}
+            ).map(({ key, label, icon: Icon }) => (
+              <TabsTrigger key={key} value={key}>
+                <Icon size={15} />
+                {label}
+                {key === "locations" && locations.length > 0 && (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-3xs font-bold text-muted-foreground">
+                    {locations.length}
+                  </span>
+                )}
+              </TabsTrigger>
+            ))}
           </TabsList>
         </div>
 
@@ -607,30 +587,6 @@ export function TripView({
             onLocationCreated={handleItineraryLocationCreated}
             tripMembers={tripMembers}
           />
-        </TabsContent>
-
-        <TabsContent value="budget" tabIndex={-1} className="mt-6">
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/50 py-16">
-            <DollarSign size={32} className="text-muted-foreground/30" />
-            <h3 className="mt-3 text-lg font-semibold text-foreground">
-              Budget tracking coming soon
-            </h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Track expenses and split costs with your travel companions.
-            </p>
-          </div>
-        </TabsContent>
-
-        <TabsContent value="documents" tabIndex={-1} className="mt-6">
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card/50 py-16">
-            <FileText size={32} className="text-muted-foreground/30" />
-            <h3 className="mt-3 text-lg font-semibold text-foreground">
-              Documents coming soon
-            </h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Store boarding passes, hotel confirmations, and travel documents.
-            </p>
-          </div>
         </TabsContent>
       </Tabs>
     </div>
